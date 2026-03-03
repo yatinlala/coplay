@@ -337,12 +337,18 @@ function onMediaReady() {
 
 function onLocalPlay() {
   if (remoteApplyInProgress || state.adLocked) return;
-  emitLocalEvent("CONTROL_PLAY", buildNormalizedPayload(videoEl));
+  emitLocalEvent("CONTROL_PLAY", {
+    ...buildNormalizedPayload(videoEl),
+    paused: false
+  });
 }
 
 function onLocalPause() {
   if (remoteApplyInProgress || state.adLocked) return;
-  emitLocalEvent("CONTROL_PAUSE", buildNormalizedPayload(videoEl));
+  emitLocalEvent("CONTROL_PAUSE", {
+    ...buildNormalizedPayload(videoEl),
+    paused: true
+  });
 }
 
 function onLocalSeek() {
@@ -351,7 +357,10 @@ function onLocalSeek() {
   if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
   seekDebounceTimer = setTimeout(() => {
     if (!videoEl) return;
-    emitLocalEvent("CONTROL_SEEK", buildNormalizedPayload(videoEl));
+    emitLocalEvent("CONTROL_SEEK", {
+      ...buildNormalizedPayload(videoEl),
+      paused: Boolean(videoEl.paused)
+    });
   }, 150);
 }
 
@@ -374,17 +383,17 @@ function applyRemoteEvent(message) {
   try {
     switch (message.kind) {
       case "CONTROL_PLAY":
-        applyRemoteControl(message.payload, message.senderRole);
+        applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         videoEl.play().catch(() => {});
         if (state.role === "host") sendSnapshot();
         break;
       case "CONTROL_PAUSE":
-        applyRemoteControl(message.payload, message.senderRole);
+        applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         videoEl.pause();
         if (state.role === "host") sendSnapshot();
         break;
       case "CONTROL_SEEK":
-        applyRemoteControl(message.payload, message.senderRole);
+        applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         if (state.role === "host") sendSnapshot();
         break;
       case "STATE_SNAPSHOT":
@@ -400,8 +409,20 @@ function applyRemoteEvent(message) {
   }
 }
 
-function applyRemoteControl(payload, senderRole) {
-  const targetTime = resolveRemoteTime(payload, senderRole);
+function applyRemoteControl(payload, senderRole, sentAtMs, kind) {
+  const paused = typeof payload.paused === "boolean" ? payload.paused : undefined;
+  let targetTime = NaN;
+
+  // For deterministic paused sync (and explicit seek controls), prioritize raw host time.
+  if (kind === "CONTROL_SEEK" || paused === true) {
+    const directTime = Number(payload.time ?? payload.currentTime);
+    if (Number.isFinite(directTime)) targetTime = directTime;
+  }
+
+  if (!Number.isFinite(targetTime)) {
+    targetTime = resolveRemoteTime(payload, senderRole, sentAtMs, paused);
+  }
+
   if (Number.isFinite(targetTime)) {
     videoEl.currentTime = Math.max(0, targetTime);
   }
@@ -411,7 +432,16 @@ function applySnapshot(snapshot, senderRole, sentAtMs) {
   if (!videoEl || snapshot.adState) return;
   if (!(state.role === "guest" && senderRole === "host")) return;
 
-  const remoteTime = resolveRemoteTime(snapshot, senderRole, sentAtMs, Boolean(snapshot.paused));
+  let remoteTime = NaN;
+  if (snapshot.paused === true) {
+    const directTime = Number(snapshot.time ?? snapshot.currentTime);
+    if (Number.isFinite(directTime)) remoteTime = directTime;
+  }
+
+  if (!Number.isFinite(remoteTime)) {
+    remoteTime = resolveRemoteTime(snapshot, senderRole, sentAtMs, Boolean(snapshot.paused));
+  }
+
   if (!Number.isFinite(remoteTime)) return;
 
   if (Math.abs(videoEl.currentTime - remoteTime) > 0.5) {
@@ -549,7 +579,8 @@ function resolveRemoteTime(payload, senderRole, sentAtMs, paused) {
   if (Number.isFinite(progress)) {
     let mapped = localRange.start + clamp01(progress) * (localRange.end - localRange.start);
 
-    if (state.role === "guest" && senderRole === "host" && !paused) {
+    // Apply one-way latency compensation only when we explicitly know sender is playing.
+    if (state.role === "guest" && senderRole === "host" && paused === false) {
       const sent = Number(sentAtMs) || Date.now();
       const deltaSec = Math.max(0, (Date.now() - sent) / 1000);
       mapped += deltaSec;
