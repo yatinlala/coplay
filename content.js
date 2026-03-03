@@ -12,6 +12,7 @@ const state = {
   conn: null,
   peerConnected: false,
   seq: 0,
+  lastRemoteSeq: 0,
   lastActivityAt: Date.now(),
   localAdState: false,
   remoteAdState: false,
@@ -22,7 +23,6 @@ const state = {
 
 let videoEl = null;
 let remoteApplyInProgress = false;
-let latestEventAt = 0;
 let nonSeekableChecks = 0;
 let seekableChecks = 0;
 let seekDebounceTimer = null;
@@ -136,6 +136,7 @@ function resetSessionState() {
   state.code = null;
   state.peerConnected = false;
   state.seq = 0;
+  state.lastRemoteSeq = 0;
   state.localAdState = false;
   state.remoteAdState = false;
   state.adLocked = false;
@@ -271,16 +272,13 @@ function handlePeerData(packet) {
     return;
   }
 
-  if (
-    packet.kind === "CONTROL_PLAY" ||
-    packet.kind === "CONTROL_PAUSE" ||
-    packet.kind === "CONTROL_SEEK" ||
-    packet.kind === "STATE_SNAPSHOT"
-  ) {
+  if (packet.kind === "CONTROL_PLAY" || packet.kind === "CONTROL_PAUSE" || packet.kind === "CONTROL_SEEK" || packet.kind === "STATE_SNAPSHOT") {
     applyRemoteEvent({
       kind: packet.kind,
       payload: packet.data || {},
-      sentAt: packet.sentAt || Date.now()
+      seq: Number(packet.seq) || 0,
+      senderRole: packet.senderRole || "unknown",
+      sentAt: Number(packet.sentAt) || Date.now()
     });
   }
 }
@@ -339,12 +337,12 @@ function onMediaReady() {
 
 function onLocalPlay() {
   if (remoteApplyInProgress || state.adLocked) return;
-  emitLocalEvent("CONTROL_PLAY", {});
+  emitLocalEvent("CONTROL_PLAY", buildNormalizedPayload(videoEl));
 }
 
 function onLocalPause() {
   if (remoteApplyInProgress || state.adLocked) return;
-  emitLocalEvent("CONTROL_PAUSE", {});
+  emitLocalEvent("CONTROL_PAUSE", buildNormalizedPayload(videoEl));
 }
 
 function onLocalSeek() {
@@ -353,50 +351,48 @@ function onLocalSeek() {
   if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
   seekDebounceTimer = setTimeout(() => {
     if (!videoEl) return;
-    emitLocalEvent("CONTROL_SEEK", buildPositionPayload(videoEl));
+    emitLocalEvent("CONTROL_SEEK", buildNormalizedPayload(videoEl));
   }, 150);
 }
 
 function emitLocalEvent(kind, payload) {
-  const sentAt = Date.now();
-  latestEventAt = Math.max(latestEventAt, sentAt);
   touchActivity();
-
   if (state.peerConnected && !state.adLocked) {
-    sendPeer(kind, payload, sentAt);
+    sendPeer(kind, payload, Date.now());
   }
 }
 
 function applyRemoteEvent(message) {
   if (!videoEl || state.adLocked) return;
 
-  const sentAt = Number(message.sentAt) || Date.now();
-  if (sentAt < latestEventAt) return;
+  if (message.seq > 0) {
+    if (message.seq <= state.lastRemoteSeq) return;
+    state.lastRemoteSeq = message.seq;
+  }
 
   remoteApplyInProgress = true;
   try {
     switch (message.kind) {
       case "CONTROL_PLAY":
+        applyRemoteControl(message.payload, message.senderRole);
         videoEl.play().catch(() => {});
+        if (state.role === "host") sendSnapshot();
         break;
       case "CONTROL_PAUSE":
+        applyRemoteControl(message.payload, message.senderRole);
         videoEl.pause();
+        if (state.role === "host") sendSnapshot();
         break;
-      case "CONTROL_SEEK": {
-        const time = resolveRemoteTime(message.payload || {}, videoEl);
-        if (Number.isFinite(time)) {
-          videoEl.currentTime = Math.max(0, time);
-        }
+      case "CONTROL_SEEK":
+        applyRemoteControl(message.payload, message.senderRole);
+        if (state.role === "host") sendSnapshot();
         break;
-      }
       case "STATE_SNAPSHOT":
-        applySnapshot(message.payload || {});
+        applySnapshot(message.payload || {}, message.senderRole, message.sentAt);
         break;
       default:
         break;
     }
-
-    latestEventAt = sentAt;
   } finally {
     setTimeout(() => {
       remoteApplyInProgress = false;
@@ -404,10 +400,18 @@ function applyRemoteEvent(message) {
   }
 }
 
-function applySnapshot(snapshot) {
-  if (!videoEl || snapshot.adState) return;
+function applyRemoteControl(payload, senderRole) {
+  const targetTime = resolveRemoteTime(payload, senderRole);
+  if (Number.isFinite(targetTime)) {
+    videoEl.currentTime = Math.max(0, targetTime);
+  }
+}
 
-  const remoteTime = resolveRemoteTime(snapshot, videoEl);
+function applySnapshot(snapshot, senderRole, sentAtMs) {
+  if (!videoEl || snapshot.adState) return;
+  if (!(state.role === "guest" && senderRole === "host")) return;
+
+  const remoteTime = resolveRemoteTime(snapshot, senderRole, sentAtMs, Boolean(snapshot.paused));
   if (!Number.isFinite(remoteTime)) return;
 
   if (Math.abs(videoEl.currentTime - remoteTime) > 0.5) {
@@ -421,14 +425,10 @@ function applySnapshot(snapshot) {
 }
 
 function sendSnapshot() {
-  if (!videoEl || !state.peerConnected) return;
+  if (!videoEl || !state.peerConnected || state.role !== "host") return;
 
-  const position = buildPositionPayload(videoEl);
   sendPeer("STATE_SNAPSHOT", {
-    currentTime: Number(videoEl.currentTime) || 0,
-    progress: position.progress,
-    rangeStart: position.rangeStart,
-    rangeEnd: position.rangeEnd,
+    ...buildNormalizedPayload(videoEl),
     paused: Boolean(videoEl.paused),
     rate: Number(videoEl.playbackRate) || 1,
     adState: state.localAdState,
@@ -520,7 +520,7 @@ function peerOptions() {
   };
 }
 
-function buildPositionPayload(video) {
+function buildNormalizedPayload(video) {
   const range = getTimelineRange(video);
   const currentTime = Number(video.currentTime) || 0;
   let progress = 0;
@@ -531,23 +531,48 @@ function buildPositionPayload(video) {
 
   return {
     time: currentTime,
+    duration: range.valid ? (range.end - range.start) : 0,
     progress,
     rangeStart: range.start,
     rangeEnd: range.end
   };
 }
 
-function resolveRemoteTime(payload, video) {
-  const remoteProgress = Number(payload.progress);
-  if (Number.isFinite(remoteProgress)) {
-    const localRange = getTimelineRange(video);
-    if (localRange.valid) {
-      return localRange.start + clamp01(remoteProgress) * (localRange.end - localRange.start);
+function resolveRemoteTime(payload, senderRole, sentAtMs, paused) {
+  const localRange = getTimelineRange(videoEl);
+  if (!localRange.valid) {
+    const fallback = Number(payload.time ?? payload.currentTime);
+    return Number.isFinite(fallback) ? fallback : NaN;
+  }
+
+  const progress = deriveProgress(payload);
+  if (Number.isFinite(progress)) {
+    let mapped = localRange.start + clamp01(progress) * (localRange.end - localRange.start);
+
+    if (state.role === "guest" && senderRole === "host" && !paused) {
+      const sent = Number(sentAtMs) || Date.now();
+      const deltaSec = Math.max(0, (Date.now() - sent) / 1000);
+      mapped += deltaSec;
     }
+
+    return mapped;
   }
 
   const fallbackTime = Number(payload.time ?? payload.currentTime);
   if (Number.isFinite(fallbackTime)) return fallbackTime;
+  return NaN;
+}
+
+function deriveProgress(payload) {
+  const p = Number(payload.progress);
+  if (Number.isFinite(p)) return clamp01(p);
+
+  const time = Number(payload.time ?? payload.currentTime);
+  const duration = Number(payload.duration);
+  if (Number.isFinite(time) && Number.isFinite(duration) && duration > 0) {
+    return clamp01(time / duration);
+  }
+
   return NaN;
 }
 
