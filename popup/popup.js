@@ -1,4 +1,6 @@
 const statusEl = document.getElementById("status");
+const createRoomPanel = document.getElementById("createRoomPanel");
+const joinRoomPanel = document.getElementById("joinRoomPanel");
 const createRoomBtn = document.getElementById("createRoomBtn");
 const joinRoomBtn = document.getElementById("joinRoomBtn");
 const leaveRoomBtn = document.getElementById("leaveRoomBtn");
@@ -60,6 +62,8 @@ function renderStatus(status) {
   const hasSession = sessionState !== "idle";
 
   activeRoomEl.classList.toggle("hidden", !hasSession);
+  createRoomPanel.classList.toggle("hidden", hasSession);
+  joinRoomPanel.classList.toggle("hidden", hasSession);
   roleLabel.textContent = status.role || "-";
   codeLabel.textContent = status.code || "-";
 
