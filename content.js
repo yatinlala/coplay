@@ -3,6 +3,14 @@
 const IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 const ROOM_PREFIX = "finger-";
 const CODE_REGEX = /^[A-Z0-9]{6}$/;
+const PAGE_STATE_POLL_MS = 200;
+const HOST_SNAPSHOT_MS = 1000;
+const RECONCILE_MS = 500;
+const HARD_SEEK_THRESHOLD_SEC = 2.5;
+const PLAYING_ALLOWED_LAG_SEC = 2.0;
+const PLAYING_ALLOWED_LEAD_SEC = 0.5;
+const PAUSED_SEEK_THRESHOLD_SEC = 0.35;
+const RECONCILE_SEEK_COOLDOWN_MS = 1500;
 
 const state = {
   sessionState: "idle",
@@ -18,18 +26,45 @@ const state = {
   remoteAdState: false,
   adLocked: false,
   mediaReady: false,
-  lastError: null
+  lastError: null,
+  pagePlayerState: null,
+  hostSyncState: null
 };
 
 let videoEl = null;
 let remoteApplyInProgress = false;
-let nonSeekableChecks = 0;
-let seekableChecks = 0;
 let seekDebounceTimer = null;
+let suppressLocalEventsUntil = 0;
+let lastReconcileSeekAt = 0;
 
 boot();
 
+function injectPageBridge() {
+  const script = document.createElement("script");
+  script.src = chrome.runtime.getURL("peacock_injected.js");
+  script.async = false;
+  (document.head || document.documentElement).appendChild(script);
+  script.remove();
+}
+
+function requestPageState() {
+  window.postMessage({ type: "FINGER_TO_PAGE", kind: "GetState" }, "*");
+}
+
+function onPageBridgeMessage(event) {
+  if (event.source !== window || !event.data || event.data.type !== "FINGER_FROM_PAGE") return;
+  if (event.data.kind !== "UpdateState") return;
+  state.pagePlayerState = {
+    playbackPosition: Number(event.data.playbackPosition) || 0,
+    duration: Number(event.data.duration) || 0,
+    playerState: event.data.playerState || "Buffering",
+    updatedAt: Number(event.data.updatedAt) || Date.now()
+  };
+}
+
 function boot() {
+  injectPageBridge();
+  window.addEventListener("message", onPageBridgeMessage);
   bindToBestVideo();
 
   const observer = new MutationObserver(() => {
@@ -40,6 +75,10 @@ function boot() {
   observer.observe(document.documentElement, { childList: true, subtree: true });
 
   setInterval(() => {
+    requestPageState();
+  }, PAGE_STATE_POLL_MS);
+
+  setInterval(() => {
     if (state.sessionState !== "idle" && Date.now() - state.lastActivityAt > IDLE_TIMEOUT_MS) {
       endSession("Session expired after 20 minutes of inactivity.");
       return;
@@ -47,7 +86,11 @@ function boot() {
 
     sendSnapshot();
     evaluateAdState();
-  }, 2000);
+  }, HOST_SNAPSHOT_MS);
+
+  setInterval(() => {
+    reconcileToHostState();
+  }, RECONCILE_MS);
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     handleMessage(message)
@@ -140,6 +183,7 @@ function resetSessionState() {
   state.localAdState = false;
   state.remoteAdState = false;
   state.adLocked = false;
+  state.hostSyncState = null;
 }
 
 function endSession(reason) {
@@ -336,7 +380,7 @@ function onMediaReady() {
 }
 
 function onLocalPlay() {
-  if (remoteApplyInProgress || state.adLocked) return;
+  if (remoteApplyInProgress || state.adLocked || Date.now() < suppressLocalEventsUntil) return;
   emitLocalEvent("CONTROL_PLAY", {
     ...buildNormalizedPayload(videoEl),
     paused: false
@@ -344,7 +388,7 @@ function onLocalPlay() {
 }
 
 function onLocalPause() {
-  if (remoteApplyInProgress || state.adLocked) return;
+  if (remoteApplyInProgress || state.adLocked || Date.now() < suppressLocalEventsUntil) return;
   emitLocalEvent("CONTROL_PAUSE", {
     ...buildNormalizedPayload(videoEl),
     paused: true
@@ -352,7 +396,7 @@ function onLocalPause() {
 }
 
 function onLocalSeek() {
-  if (remoteApplyInProgress || state.adLocked || !videoEl) return;
+  if (remoteApplyInProgress || state.adLocked || !videoEl || Date.now() < suppressLocalEventsUntil) return;
 
   if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
   seekDebounceTimer = setTimeout(() => {
@@ -383,16 +427,22 @@ function applyRemoteEvent(message) {
   try {
     switch (message.kind) {
       case "CONTROL_PLAY":
+        // Guest follows host snapshots/reconcile loop only (host-authoritative model).
+        if (state.role === "guest") break;
         applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         videoEl.play().catch(() => {});
         if (state.role === "host") sendSnapshot();
         break;
       case "CONTROL_PAUSE":
+        // Guest follows host snapshots/reconcile loop only (host-authoritative model).
+        if (state.role === "guest") break;
         applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         videoEl.pause();
         if (state.role === "host") sendSnapshot();
         break;
       case "CONTROL_SEEK":
+        // Guest follows host snapshots/reconcile loop only (host-authoritative model).
+        if (state.role === "guest") break;
         applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         if (state.role === "host") sendSnapshot();
         break;
@@ -410,57 +460,38 @@ function applyRemoteEvent(message) {
 }
 
 function applyRemoteControl(payload, senderRole, sentAtMs, kind) {
-  const paused = typeof payload.paused === "boolean" ? payload.paused : undefined;
-  let targetTime = NaN;
-
-  // For deterministic paused sync (and explicit seek controls), prioritize raw host time.
-  if (kind === "CONTROL_SEEK" || paused === true) {
-    const directTime = Number(payload.time ?? payload.currentTime);
-    if (Number.isFinite(directTime)) targetTime = directTime;
-  }
-
-  if (!Number.isFinite(targetTime)) {
-    targetTime = resolveRemoteTime(payload, senderRole, sentAtMs, paused);
-  }
+  void senderRole;
+  void sentAtMs;
+  void kind;
+  const targetTime = resolveRawRemoteTime(payload);
 
   if (Number.isFinite(targetTime)) {
-    videoEl.currentTime = Math.max(0, targetTime);
+    setPlaybackTime(targetTime);
   }
 }
 
 function applySnapshot(snapshot, senderRole, sentAtMs) {
+  void sentAtMs;
   if (!videoEl || snapshot.adState) return;
   if (!(state.role === "guest" && senderRole === "host")) return;
-
-  let remoteTime = NaN;
-  if (snapshot.paused === true) {
-    const directTime = Number(snapshot.time ?? snapshot.currentTime);
-    if (Number.isFinite(directTime)) remoteTime = directTime;
-  }
-
-  if (!Number.isFinite(remoteTime)) {
-    remoteTime = resolveRemoteTime(snapshot, senderRole, sentAtMs, Boolean(snapshot.paused));
-  }
-
-  if (!Number.isFinite(remoteTime)) return;
-
-  if (Math.abs(videoEl.currentTime - remoteTime) > 0.5) {
-    videoEl.currentTime = Math.max(0, remoteTime);
-  }
-
-  if (snapshot.paused && !videoEl.paused) videoEl.pause();
-  if (!snapshot.paused && videoEl.paused) {
-    videoEl.play().catch(() => {});
-  }
+  state.hostSyncState = {
+    lastKnownTime: Number(snapshot.lastKnownTime),
+    lastKnownTimeUpdatedAt: Number(snapshot.lastKnownTimeUpdatedAt),
+    state: String(snapshot.state || ""),
+    adState: Boolean(snapshot.adState)
+  };
+  reconcileToHostState();
 }
 
 function sendSnapshot() {
   if (!videoEl || !state.peerConnected || state.role !== "host") return;
+  const local = getPlaybackSnapshot();
+  if (!local) return;
 
   sendPeer("STATE_SNAPSHOT", {
-    ...buildNormalizedPayload(videoEl),
-    paused: Boolean(videoEl.paused),
-    rate: Number(videoEl.playbackRate) || 1,
+    lastKnownTime: local.time,
+    lastKnownTimeUpdatedAt: Date.now(),
+    state: local.playbackState,
     adState: state.localAdState,
     mediaReady: isMediaReady()
   });
@@ -468,40 +499,16 @@ function sendSnapshot() {
 
 function evaluateAdState() {
   if (!videoEl || !isMediaReady()) return;
+  const inAdCountdown = isPeacockCountdownVisible();
+  if (inAdCountdown === state.localAdState) return;
 
-  const seekable = videoEl.seekable;
-  let seemsNonSeekable = false;
+  state.localAdState = inAdCountdown;
+  touchActivity();
+  if (state.peerConnected) sendPeer("AD_STATE", { adState: inAdCountdown });
+  updateAdLock();
 
-  if (!seekable || seekable.length === 0) {
-    seemsNonSeekable = true;
-  } else {
-    const span = seekable.end(seekable.length - 1) - seekable.start(0);
-    if (span < 1) seemsNonSeekable = true;
-  }
-
-  if (seemsNonSeekable) {
-    nonSeekableChecks += 1;
-    seekableChecks = 0;
-  } else {
-    seekableChecks += 1;
-    nonSeekableChecks = 0;
-  }
-
-  if (!state.localAdState && nonSeekableChecks >= 3) {
-    state.localAdState = true;
-    touchActivity();
-    if (state.peerConnected) sendPeer("AD_STATE", { adState: true });
-    updateAdLock();
-    return;
-  }
-
-  if (state.localAdState && seekableChecks >= 3) {
-    state.localAdState = false;
-    touchActivity();
-    if (state.peerConnected) sendPeer("AD_STATE", { adState: false });
-    updateAdLock();
-    sendSnapshot();
-  }
+  // Teleparty-style behavior: immediately re-sync once countdown/ad ends.
+  if (!inAdCountdown) sendSnapshot();
 }
 
 function updateAdLock() {
@@ -551,84 +558,101 @@ function peerOptions() {
 }
 
 function buildNormalizedPayload(video) {
-  const range = getTimelineRange(video);
-  const currentTime = Number(video.currentTime) || 0;
-  let progress = 0;
-
-  if (range.valid) {
-    progress = clamp01((currentTime - range.start) / (range.end - range.start));
-  }
-
+  const snap = getPlaybackSnapshot();
+  const currentTime = snap ? snap.time : Number(video.currentTime) || 0;
   return {
     time: currentTime,
-    duration: range.valid ? (range.end - range.start) : 0,
-    progress,
-    rangeStart: range.start,
-    rangeEnd: range.end
+    duration: Number(video.duration) || 0,
+    state: snap ? snap.playbackState : "paused"
   };
 }
 
-function resolveRemoteTime(payload, senderRole, sentAtMs, paused) {
-  const localRange = getTimelineRange(videoEl);
-  if (!localRange.valid) {
-    const fallback = Number(payload.time ?? payload.currentTime);
-    return Number.isFinite(fallback) ? fallback : NaN;
+function resolveRawRemoteTime(payload) {
+  const t = Number(payload && (payload.time ?? payload.currentTime));
+  return Number.isFinite(t) ? t : NaN;
+}
+
+function getPlaybackSnapshot() {
+  const fallbackState = !videoEl
+    ? "loading"
+    : videoEl.readyState < 2
+      ? "loading"
+      : videoEl.paused
+        ? "paused"
+        : "playing";
+
+  const page = state.pagePlayerState;
+  if (page && Number.isFinite(page.playbackPosition) && Date.now() - page.updatedAt < 1500) {
+    return {
+      time: page.playbackPosition,
+      // Trust internal position, but keep state from the real media element to avoid oscillation.
+      playbackState: fallbackState
+    };
   }
 
-  const progress = deriveProgress(payload);
-  if (Number.isFinite(progress)) {
-    let mapped = localRange.start + clamp01(progress) * (localRange.end - localRange.start);
+  if (!videoEl) return null;
+  return {
+    time: Number(videoEl.currentTime) || 0,
+    playbackState: fallbackState
+  };
+}
 
-    // Apply one-way latency compensation only when we explicitly know sender is playing.
-    if (state.role === "guest" && senderRole === "host" && paused === false) {
-      const sent = Number(sentAtMs) || Date.now();
-      const deltaSec = Math.max(0, (Date.now() - sent) / 1000);
-      mapped += deltaSec;
+function setPlaybackTime(seconds) {
+  const target = Math.max(0, Number(seconds) || 0);
+  suppressLocalEventsUntil = Date.now() + 700;
+  window.postMessage({ type: "FINGER_TO_PAGE", kind: "Seek", time: target }, "*");
+  if (videoEl) videoEl.currentTime = target;
+}
+
+function reconcileToHostState() {
+  if (!videoEl || state.role !== "guest" || !state.peerConnected || state.adLocked) return;
+  const host = state.hostSyncState;
+  if (!host) return;
+  if (!Number.isFinite(host.lastKnownTime) || !Number.isFinite(host.lastKnownTimeUpdatedAt)) return;
+
+  let targetTime = host.lastKnownTime;
+  if (host.state === "playing") {
+    targetTime += Math.max(0, Date.now() - host.lastKnownTimeUpdatedAt) / 1000;
+  }
+
+  const local = getPlaybackSnapshot();
+  if (!local) return;
+  const drift = targetTime - local.time;
+  const now = Date.now();
+  let shouldSeek = false;
+
+  if (host.state === "paused") {
+    shouldSeek = Math.abs(drift) > PAUSED_SEEK_THRESHOLD_SEC;
+  } else if (host.state === "playing") {
+    if (Math.abs(drift) > HARD_SEEK_THRESHOLD_SEC) {
+      shouldSeek = true;
+    } else if (drift < -PLAYING_ALLOWED_LEAD_SEC) {
+      // Guest ran ahead of host; pull back.
+      shouldSeek = true;
+    } else if (drift > PLAYING_ALLOWED_LAG_SEC) {
+      // Guest is too far behind host.
+      shouldSeek = true;
     }
-
-    return mapped;
   }
 
-  const fallbackTime = Number(payload.time ?? payload.currentTime);
-  if (Number.isFinite(fallbackTime)) return fallbackTime;
-  return NaN;
+  if (shouldSeek && now - lastReconcileSeekAt >= RECONCILE_SEEK_COOLDOWN_MS) {
+    lastReconcileSeekAt = now;
+    setPlaybackTime(targetTime);
+  }
+
+  if (host.state === "paused" && !videoEl.paused) {
+    suppressLocalEventsUntil = Date.now() + 700;
+    videoEl.pause();
+  } else if (host.state === "playing" && videoEl.paused) {
+    suppressLocalEventsUntil = Date.now() + 700;
+    videoEl.play().catch(() => {});
+  }
 }
 
-function deriveProgress(payload) {
-  const p = Number(payload.progress);
-  if (Number.isFinite(p)) return clamp01(p);
-
-  const time = Number(payload.time ?? payload.currentTime);
-  const duration = Number(payload.duration);
-  if (Number.isFinite(time) && Number.isFinite(duration) && duration > 0) {
-    return clamp01(time / duration);
-  }
-
-  return NaN;
-}
-
-function getTimelineRange(video) {
-  const seekable = video && video.seekable;
-  if (seekable && seekable.length > 0) {
-    const start = Number(seekable.start(0));
-    const end = Number(seekable.end(seekable.length - 1));
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
-      return { start, end, valid: true };
-    }
-  }
-
-  const duration = Number(video && video.duration);
-  if (Number.isFinite(duration) && duration > 0) {
-    return { start: 0, end: duration, valid: true };
-  }
-
-  return { start: 0, end: 0, valid: false };
-}
-
-function clamp01(value) {
-  if (value < 0) return 0;
-  if (value > 1) return 1;
-  return value;
+function isPeacockCountdownVisible() {
+  const countdown = document.querySelector('[data-testid="countdown"]');
+  if (!countdown) return false;
+  return window.getComputedStyle(countdown).display !== "none";
 }
 
 function isMediaReady() {

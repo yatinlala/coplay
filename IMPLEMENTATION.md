@@ -42,28 +42,32 @@ The content script binds to the active Peacock `<video>` element and listens to:
 - `pause`
 - `seeking` (debounced)
 
-### 2. Normalized timeline mapping
-Raw media times may differ between users because Peacock stream ranges can differ.
-To reduce mismatch, the extension sends/uses a normalized position:
-- `progress = (currentTime - rangeStart) / (rangeEnd - rangeStart)`
+It also injects a page-bridge script (`peacock_injected.js`) that reads Peacock internal player state (`playbackPosition`, `playerState`) from React internals and supports internal seek calls.
 
-Where range is derived from `video.seekable` when available, else `duration`.
+### 2. Raw timeline mapping
+The extension now uses raw playback time directly for sync:
+- `time = video.currentTime`
 
-Remote application maps incoming progress onto local range:
-- `localTime = localStart + progress * (localEnd - localStart)`
+Remote application sets:
+- `localTime = remoteTime`
 
 ### 3. Host-authoritative snapshots
 - Host sends periodic `STATE_SNAPSHOT` updates.
-- Guest applies host snapshots for drift correction.
+- Snapshot payload includes:
+  - `lastKnownTime`
+  - `lastKnownTimeUpdatedAt`
+  - `state` (`playing`/`paused`/`loading`)
+- Guest continuously reconciles against host authoritative state and seeks to predicted host time when drift exceeds threshold.
 - After remote controls are applied, host immediately sends snapshot to stabilize both ends.
 
 ### 4. Ordering and race control
 The receiver tracks `lastRemoteSeq` and ignores out-of-order/duplicate packets. This avoids stale events overriding newer control state.
 
 ## Ad-State Behavior
-The content script infers ad state from seekability characteristics:
-- If timeline appears non-seekable for consecutive checks, set local ad state true.
-- If seekable again for consecutive checks, set local ad state false.
+The content script follows Teleparty-style Peacock ad detection:
+- Check Peacock countdown visibility via `[data-testid="countdown"]`.
+- If visible, set local ad state true.
+- If hidden, set local ad state false and immediately send a sync snapshot.
 
 Lock rule:
 - `adLocked = localAdState || remoteAdState`

@@ -1,15 +1,21 @@
 {
   "name": "Finger",
   "description": "Stream Peacock with friends.",
-  "version": "0.2.1",
+  "version": "0.5.4",
   "manifest_version": 3,
-  "permissions": ["storage", "tabs", "activeTab", "scripting"],
+  "permissions": ["tabs"],
   "host_permissions": ["*://*.peacocktv.com/*"],
   "content_scripts": [
     {
       "matches": ["*://*.peacocktv.com/*"],
       "js": ["vendor/peerjs.min.js", "content.js"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["peacock_injected.js"],
+      "matches": ["*://*.peacocktv.com/*"]
     }
   ],
   "action": {
