@@ -207,7 +207,6 @@ function resetSessionState() {
 }
 
 function endSession(reason) {
-  clearPendingPlay();
   safeCloseConn();
   safeDestroyPeer();
   resetSessionState();
@@ -340,7 +339,7 @@ function handlePeerData(packet) {
   }
 
   if (packet.kind === "PONG") {
-    recordLatencySample(packet.data || {}, Number(packet.sentAt) || Date.now());
+    recordLatencySample(packet.data || {});
     return;
   }
 
@@ -477,7 +476,7 @@ async function scheduleHostDelayedPlay() {
   schedulePendingPlay(executeAtMs, local.time, true);
 
   emitLocalEvent("CONTROL_PLAY", {
-    ...buildNormalizedPayload(videoEl),
+    duration: Number(videoEl.duration) || 0,
     paused: false,
     state: "playing",
     time: local.time,
@@ -660,7 +659,7 @@ function pruneStalePings() {
   }
 }
 
-function recordLatencySample(data, fallbackSentAtMs) {
+function recordLatencySample(data) {
   if (state.role !== "host") return;
 
   const pingId = data && data.pingId ? String(data.pingId) : "";
@@ -668,8 +667,8 @@ function recordLatencySample(data, fallbackSentAtMs) {
   const sentAtMsFromId = pingId ? pendingPings.get(pingId) : null;
   if (pingId) pendingPings.delete(pingId);
 
-  let sentAtMs = Number.isFinite(sentAtMsFromId) ? sentAtMsFromId : echoedSentAtMs;
-  if (!Number.isFinite(sentAtMs)) sentAtMs = fallbackSentAtMs;
+  const sentAtMs = Number.isFinite(sentAtMsFromId) ? sentAtMsFromId : echoedSentAtMs;
+  if (!Number.isFinite(sentAtMs)) return;
   const rtt = Date.now() - sentAtMs;
   if (!Number.isFinite(rtt) || rtt < 0 || rtt > 10000) return;
 
