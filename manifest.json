@@ -3,8 +3,6 @@
   "description": "Stream Peacock with friends.",
   "version": "0.5.4",
   "manifest_version": 3,
-  "permissions": ["tabs"],
-  "host_permissions": ["*://*.peacocktv.com/*"],
   "content_scripts": [
     {
       "matches": ["*://*.peacocktv.com/*"],

@@ -105,21 +105,17 @@ async function sendToPeacockTab(message) {
   const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
   const activeTab = tabs[0];
 
-  if (!activeTab || !activeTab.id || !isPeacockUrl(activeTab.url)) {
+  if (!activeTab || !activeTab.id) {
     return { ok: false, noPeacockTab: true, error: "Open Peacock in the active tab." };
   }
 
   return new Promise((resolve) => {
     chrome.tabs.sendMessage(activeTab.id, message, (response) => {
       if (chrome.runtime.lastError) {
-        resolve({ ok: false, error: "Peacock page not ready. Refresh tab and retry." });
+        resolve({ ok: false, noPeacockTab: true, error: "Open Peacock in the active tab." });
         return;
       }
       resolve(response || { ok: false, error: "No response from Peacock tab." });
     });
   });
-}
-
-function isPeacockUrl(url) {
-  return typeof url === "string" && /https?:\/\/([^/]+\.)?peacocktv\.com\//i.test(url);
 }
