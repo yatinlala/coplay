@@ -44,14 +44,27 @@ The content script binds to the active Peacock `<video>` element and listens to:
 
 It also injects a page-bridge script (`peacock_injected.js`) that reads Peacock internal player state (`playbackPosition`, `playerState`) from React internals and supports internal seek calls.
 
-### 2. Raw timeline mapping
-The extension now uses raw playback time directly for sync:
+### 2. Latency-aware host play deferral
+To reduce perceived host/guest start skew:
+- Host continuously measures network RTT using `PING`/`PONG`.
+- Host computes auto delay approximately as:
+  - `delayMs ~= (RTT / 2) + safetyBuffer`
+  - clamped to configured min/max bounds.
+- On host `play` intent (when connected):
+  - Host pauses immediately.
+  - Host sends `CONTROL_PLAY` with `baseTimeSec` and `executeAtMs`.
+  - Host waits `delayMs`, then starts playback.
+- Guest uses host `CONTROL_PLAY` scheduling info and starts at/after `executeAtMs` with catch-up seek if late.
+
+Pause/seek remain immediate (no added compensation delay).
+
+### 3. Raw timeline mapping
+Sync payloads use raw playback time:
 - `time = video.currentTime`
 
-Remote application sets:
-- `localTime = remoteTime`
+Remote application seeks directly to target time when needed.
 
-### 3. Host-authoritative snapshots
+### 4. Host-authoritative snapshots
 - Host sends periodic `STATE_SNAPSHOT` updates.
 - Snapshot payload includes:
   - `lastKnownTime`
@@ -60,8 +73,13 @@ Remote application sets:
 - Guest continuously reconciles against host authoritative state and seeks to predicted host time when drift exceeds threshold.
 - After remote controls are applied, host immediately sends snapshot to stabilize both ends.
 
-### 4. Ordering and race control
+### 5. Ordering and race control
 The receiver tracks `lastRemoteSeq` and ignores out-of-order/duplicate packets. This avoids stale events overriding newer control state.
+
+The runtime also tracks pending scheduled play starts and cancels them on:
+- pause/seek
+- ad lock activation
+- disconnect/session reset
 
 ## Ad-State Behavior
 The content script follows Teleparty-style Peacock ad detection:
@@ -80,6 +98,13 @@ This prevents cross-control while either user is likely in an ad segment.
 
 ## Idle Expiry
 Sessions auto-expire after 20 minutes of inactivity.
+
+## Popup Status Signals
+`GET_STATUS` now includes latency/session diagnostics used by the popup:
+- `latencyRttMs`
+- `latencyDelayMs`
+- `latencyReady`
+- `pendingPlayStartAtMs`
 
 ## Current Scope and Constraints
 - Browser: Chrome (MV3)

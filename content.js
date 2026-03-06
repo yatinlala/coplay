@@ -11,6 +11,12 @@ const PLAYING_ALLOWED_LAG_SEC = 2.0;
 const PLAYING_ALLOWED_LEAD_SEC = 0.5;
 const PAUSED_SEEK_THRESHOLD_SEC = 0.35;
 const RECONCILE_SEEK_COOLDOWN_MS = 1500;
+const PROBE_INTERVAL_MS = 2000;
+const RTT_EWMA_ALPHA = 0.25;
+const DELAY_SAFETY_MS = 60;
+const DELAY_MIN_MS = 80;
+const DELAY_MAX_MS = 1200;
+const NO_SAMPLE_WARMUP_MAX_MS = 300;
 
 const state = {
   sessionState: "idle",
@@ -28,7 +34,11 @@ const state = {
   mediaReady: false,
   lastError: null,
   pagePlayerState: null,
-  hostSyncState: null
+  hostSyncState: null,
+  latencyRttMs: null,
+  latencyDelayMs: null,
+  latencyReady: false,
+  pendingPlayStartAtMs: null
 };
 
 let videoEl = null;
@@ -36,6 +46,9 @@ let remoteApplyInProgress = false;
 let seekDebounceTimer = null;
 let suppressLocalEventsUntil = 0;
 let lastReconcileSeekAt = 0;
+let probeTimer = null;
+let pendingPlayTimer = null;
+const pendingPings = new Map();
 
 boot();
 
@@ -174,6 +187,9 @@ async function joinRoom(rawCode) {
 }
 
 function resetSessionState() {
+  clearPendingPlay();
+  stopLatencyProbes();
+  pendingPings.clear();
   state.sessionState = "idle";
   state.role = null;
   state.code = null;
@@ -184,9 +200,14 @@ function resetSessionState() {
   state.remoteAdState = false;
   state.adLocked = false;
   state.hostSyncState = null;
+  state.latencyRttMs = null;
+  state.latencyDelayMs = null;
+  state.latencyReady = false;
+  state.pendingPlayStartAtMs = null;
 }
 
 function endSession(reason) {
+  clearPendingPlay();
   safeCloseConn();
   safeDestroyPeer();
   resetSessionState();
@@ -281,7 +302,7 @@ function attachConnection(conn, onOpenResolve, onOpenReject) {
     state.peerConnected = true;
     state.sessionState = "connected";
     touchActivity();
-    sendPeer("PING", {});
+    startLatencyProbes();
     sendSnapshot();
     if (onOpenResolve) onOpenResolve();
   });
@@ -297,6 +318,12 @@ function attachConnection(conn, onOpenResolve, onOpenReject) {
   });
 
   conn.on("close", () => {
+    clearPendingPlay();
+    stopLatencyProbes();
+    pendingPings.clear();
+    state.latencyRttMs = null;
+    state.latencyDelayMs = null;
+    state.latencyReady = false;
     state.peerConnected = false;
     if (state.sessionState !== "idle") state.sessionState = "waiting_peer";
   });
@@ -306,7 +333,14 @@ function handlePeerData(packet) {
   if (!packet || packet.v !== 1 || packet.roomCode !== state.code) return;
 
   if (packet.kind === "PING") {
-    sendPeer("PONG", {});
+    const pingId = packet.data && packet.data.pingId ? String(packet.data.pingId) : "";
+    const sentAtMs = Number(packet.data && packet.data.sentAtMs) || Number(packet.sentAt) || Date.now();
+    sendPeer("PONG", { pingId, echoedSentAtMs: sentAtMs });
+    return;
+  }
+
+  if (packet.kind === "PONG") {
+    recordLatencySample(packet.data || {}, Number(packet.sentAt) || Date.now());
     return;
   }
 
@@ -381,6 +415,10 @@ function onMediaReady() {
 
 function onLocalPlay() {
   if (remoteApplyInProgress || state.adLocked || Date.now() < suppressLocalEventsUntil) return;
+  if (state.role === "host" && state.peerConnected) {
+    void scheduleHostDelayedPlay();
+    return;
+  }
   emitLocalEvent("CONTROL_PLAY", {
     ...buildNormalizedPayload(videoEl),
     paused: false
@@ -389,6 +427,7 @@ function onLocalPlay() {
 
 function onLocalPause() {
   if (remoteApplyInProgress || state.adLocked || Date.now() < suppressLocalEventsUntil) return;
+  clearPendingPlay();
   emitLocalEvent("CONTROL_PAUSE", {
     ...buildNormalizedPayload(videoEl),
     paused: true
@@ -397,6 +436,7 @@ function onLocalPause() {
 
 function onLocalSeek() {
   if (remoteApplyInProgress || state.adLocked || !videoEl || Date.now() < suppressLocalEventsUntil) return;
+  clearPendingPlay();
 
   if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
   seekDebounceTimer = setTimeout(() => {
@@ -415,6 +455,72 @@ function emitLocalEvent(kind, payload) {
   }
 }
 
+async function scheduleHostDelayedPlay() {
+  if (!videoEl || state.role !== "host" || !state.peerConnected || state.adLocked) return;
+
+  clearPendingPlay();
+
+  const local = getPlaybackSnapshot();
+  if (!local) return;
+
+  suppressLocalEventsUntil = Date.now() + 700;
+  videoEl.pause();
+
+  let delayMs = computeAutoDelayMs();
+  if (!Number.isFinite(delayMs)) {
+    await waitForLatencySample(NO_SAMPLE_WARMUP_MAX_MS);
+    delayMs = computeAutoDelayMs();
+  }
+  if (!Number.isFinite(delayMs)) delayMs = 0;
+
+  const executeAtMs = Date.now() + delayMs;
+  schedulePendingPlay(executeAtMs, local.time, true);
+
+  emitLocalEvent("CONTROL_PLAY", {
+    ...buildNormalizedPayload(videoEl),
+    paused: false,
+    state: "playing",
+    time: local.time,
+    baseTimeSec: local.time,
+    executeAtMs,
+    delayMsUsed: delayMs
+  });
+}
+
+function scheduleGuestPlayFromHost(payload) {
+  if (!videoEl) return;
+  const executeAtMs = Number(payload && payload.executeAtMs) || Date.now();
+  const baseTime = Number(payload && payload.baseTimeSec);
+  const fallbackTime = resolveRawRemoteTime(payload);
+  const targetBaseTime = Number.isFinite(baseTime) ? baseTime : fallbackTime;
+  if (!Number.isFinite(targetBaseTime)) return;
+  schedulePendingPlay(executeAtMs, targetBaseTime, false);
+}
+
+function schedulePendingPlay(executeAtMs, baseTimeSec, isHostSchedule) {
+  clearPendingPlay();
+  state.pendingPlayStartAtMs = executeAtMs;
+  const waitMs = Math.max(0, executeAtMs - Date.now());
+
+  pendingPlayTimer = setTimeout(() => {
+    pendingPlayTimer = null;
+    state.pendingPlayStartAtMs = null;
+    if (!videoEl || state.adLocked) return;
+
+    const targetTime = Math.max(0, baseTimeSec + Math.max(0, Date.now() - executeAtMs) / 1000);
+    setPlaybackTime(targetTime);
+    suppressLocalEventsUntil = Date.now() + 700;
+    videoEl.play().catch(() => {});
+    if (isHostSchedule) sendSnapshot();
+  }, waitMs);
+}
+
+function clearPendingPlay() {
+  if (pendingPlayTimer) clearTimeout(pendingPlayTimer);
+  pendingPlayTimer = null;
+  state.pendingPlayStartAtMs = null;
+}
+
 function applyRemoteEvent(message) {
   if (!videoEl || state.adLocked) return;
 
@@ -427,15 +533,21 @@ function applyRemoteEvent(message) {
   try {
     switch (message.kind) {
       case "CONTROL_PLAY":
-        // Guest follows host snapshots/reconcile loop only (host-authoritative model).
-        if (state.role === "guest") break;
+        if (state.role === "guest" && message.senderRole === "host") {
+          scheduleGuestPlayFromHost(message.payload || {});
+          break;
+        }
+        clearPendingPlay();
         applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         videoEl.play().catch(() => {});
         if (state.role === "host") sendSnapshot();
         break;
       case "CONTROL_PAUSE":
-        // Guest follows host snapshots/reconcile loop only (host-authoritative model).
-        if (state.role === "guest") break;
+        if (state.role === "guest") {
+          if (message.senderRole === "host") clearPendingPlay();
+          break;
+        }
+        clearPendingPlay();
         applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         videoEl.pause();
         if (state.role === "host") sendSnapshot();
@@ -443,6 +555,7 @@ function applyRemoteEvent(message) {
       case "CONTROL_SEEK":
         // Guest follows host snapshots/reconcile loop only (host-authoritative model).
         if (state.role === "guest") break;
+        clearPendingPlay();
         applyRemoteControl(message.payload, message.senderRole, message.sentAt, message.kind);
         if (state.role === "host") sendSnapshot();
         break;
@@ -511,6 +624,76 @@ function evaluateAdState() {
   if (!inAdCountdown) sendSnapshot();
 }
 
+function startLatencyProbes() {
+  stopLatencyProbes();
+  pendingPings.clear();
+  state.latencyRttMs = null;
+  state.latencyDelayMs = null;
+  state.latencyReady = false;
+  if (state.role !== "host" || !state.peerConnected) return;
+
+  sendLatencyPing();
+  probeTimer = setInterval(() => {
+    sendLatencyPing();
+  }, PROBE_INTERVAL_MS);
+}
+
+function stopLatencyProbes() {
+  if (!probeTimer) return;
+  clearInterval(probeTimer);
+  probeTimer = null;
+}
+
+function sendLatencyPing() {
+  if (state.role !== "host" || !state.peerConnected) return;
+  const now = Date.now();
+  const pingId = `${now}-${Math.random().toString(36).slice(2, 8)}`;
+  pendingPings.set(pingId, now);
+  pruneStalePings();
+  sendPeer("PING", { pingId, sentAtMs: now }, now);
+}
+
+function pruneStalePings() {
+  const cutoff = Date.now() - 15000;
+  for (const [pingId, sentAtMs] of pendingPings.entries()) {
+    if (sentAtMs < cutoff) pendingPings.delete(pingId);
+  }
+}
+
+function recordLatencySample(data, fallbackSentAtMs) {
+  if (state.role !== "host") return;
+
+  const pingId = data && data.pingId ? String(data.pingId) : "";
+  const echoedSentAtMs = Number(data && data.echoedSentAtMs);
+  const sentAtMsFromId = pingId ? pendingPings.get(pingId) : null;
+  if (pingId) pendingPings.delete(pingId);
+
+  let sentAtMs = Number.isFinite(sentAtMsFromId) ? sentAtMsFromId : echoedSentAtMs;
+  if (!Number.isFinite(sentAtMs)) sentAtMs = fallbackSentAtMs;
+  const rtt = Date.now() - sentAtMs;
+  if (!Number.isFinite(rtt) || rtt < 0 || rtt > 10000) return;
+
+  const prev = state.latencyRttMs;
+  state.latencyRttMs = Number.isFinite(prev) ? prev + RTT_EWMA_ALPHA * (rtt - prev) : rtt;
+  state.latencyReady = true;
+  state.latencyDelayMs = computeAutoDelayMs();
+}
+
+function computeAutoDelayMs() {
+  if (!Number.isFinite(state.latencyRttMs)) return null;
+  const delay = state.latencyRttMs / 2 + DELAY_SAFETY_MS;
+  return Math.round(Math.min(DELAY_MAX_MS, Math.max(DELAY_MIN_MS, delay)));
+}
+
+async function waitForLatencySample(maxWaitMs) {
+  const start = Date.now();
+  while (Date.now() - start < maxWaitMs) {
+    if (state.latencyReady) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return state.latencyReady;
+}
+
 function updateAdLock() {
   const next = state.localAdState || state.remoteAdState;
   if (state.adLocked === next) return;
@@ -519,6 +702,7 @@ function updateAdLock() {
 
 function setSyncLock(locked) {
   state.adLocked = Boolean(locked);
+  if (state.adLocked) clearPendingPlay();
 }
 
 function getStatus() {
@@ -530,7 +714,11 @@ function getStatus() {
     peerConnected: state.peerConnected,
     adLocked: state.adLocked,
     lastError: state.lastError,
-    mediaReady: state.mediaReady
+    mediaReady: state.mediaReady,
+    latencyRttMs: Number.isFinite(state.latencyRttMs) ? Math.round(state.latencyRttMs) : null,
+    latencyDelayMs: Number.isFinite(state.latencyDelayMs) ? Math.round(state.latencyDelayMs) : null,
+    latencyReady: Boolean(state.latencyReady),
+    pendingPlayStartAtMs: Number.isFinite(state.pendingPlayStartAtMs) ? state.pendingPlayStartAtMs : null
   };
 }
 

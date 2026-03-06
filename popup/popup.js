@@ -82,6 +82,18 @@ function renderStatus(status) {
     lines.push(status.peerConnected ? "Connected." : "Peer reconnecting...");
   }
 
+  if (status.role === "host" && sessionState === "connected" && status.peerConnected) {
+    if (status.latencyReady && Number.isFinite(status.latencyDelayMs)) {
+      lines.push(`Auto start delay: ~${status.latencyDelayMs}ms.`);
+    } else {
+      lines.push("Measuring network delay...");
+    }
+  }
+
+  if (Number.isFinite(status.pendingPlayStartAtMs) && status.pendingPlayStartAtMs > Date.now()) {
+    lines.push("Starting playback shortly...");
+  }
+
   if (status.adLocked) {
     lines.push("Ad break detected. Sync controls are temporarily locked.");
   }
