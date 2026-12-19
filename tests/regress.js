@@ -1,0 +1,69 @@
+// Minimal deterministic reproductions. Each fails on the reviewed version.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { world } from './fuzz.js';
+const { Timing } = await import(process.env.TIMING ? pathToFileURL(resolve(process.env.TIMING)) : '../src/sync/timing.ts');
+
+async function playing() {
+  const w = world({playing: true});
+  w.host.start(); w.guest.start();
+  await w.advance(2000);
+  return w;
+}
+
+test('a seek backwards during an ad is kept after it', async () => {
+  for (const ad of ['host', 'guest']) {
+    const w = await playing();
+    w.host.user('seek', 300);
+    await w.advance(2000);
+    w[ad].ad(10000);
+    await w.advance(4000);
+    w[ad === 'host' ? 'guest' : 'host'].user('seek', 50);
+    await w.advance(10000);
+    w.converged(true);
+    assert.ok(w.host.read().position < 60, `${w.host.read().position}`);
+  }
+});
+
+test('an exception from the player stops both sides at once', async () => {
+  const w = await playing();
+  w.guest.max = 100;
+  w.host.user('seek', 101);
+  await w.advance(500);
+  for (const p of w.both) { assert.equal(p.engine.status().mode, 'stopped'); assert.equal(p.playing, false); }
+});
+
+test('a pause or start during a brief unknown phase is applied after it', async () => {
+  let w = await playing();
+  w.guest.unknown(500);
+  await w.advance(100);
+  w.host.user('pause');
+  await w.advance(600);
+  w.converged(false);
+  w.host.user('play');
+  await w.advance(200);
+  w.host.unknown(500);
+  await w.advance(6000);
+  w.converged(true);
+});
+
+test('controls pressed before the other engine starts are delivered', async () => {
+  for (const [early, late] of [['host', 'guest'], ['guest', 'host']]) {
+    const w = world();
+    w[early].start();
+    w[early].user('play');
+    await w.advance(1000);
+    w[late].start();
+    await w.advance(5000);
+    w.converged(true);
+  }
+});
+
+test('one slow clock sample does not linger', () => {
+  const t = new Timing();
+  t.sample(0, 40, 40, 1540); // Reply delayed by 1.46 s.
+  t.sample(2000, 2040, 2040, 2080);
+  assert.ok(Math.abs(t.offset) < 1, `${t.offset} ms`);
+});

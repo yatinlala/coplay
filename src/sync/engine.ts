@@ -3,6 +3,8 @@ import { decode, type Message } from './protocol.ts';
 import { Timing } from './timing.ts';
 
 const tolerance = 0.15;
+// Stricter while paused: an error near the tolerance would be corrected mid-play.
+const aligned = 0.05;
 const timeout = 12000;
 const adTimeout = 600000;
 // Both players usually reach the same break a moment apart. Let the later one
@@ -10,7 +12,7 @@ const adTimeout = 600000;
 const adGrace = 2000;
 type Mode = 'calibrating' | 'waiting' | 'preparing' | 'scheduled' | 'playing' | 'paused' | 'stopped';
 
-export function synchronize(role: 'host' | 'guest', player: Player, link: Transport, clock: Clock) {
+export function synchronize(role: 'host' | 'guest', player: Player, link: Transport, clock: Clock, resume?: boolean) {
   const host = role === 'host';
   const initial = player.read();
   const timing = new Timing();
@@ -19,13 +21,15 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let rev = 0;
   let seq = 0;
   let target = initial.position;
-  let desired = initial.playing;
+  let desired = resume ?? initial.playing;
   let calibrated = false;
+  let chosen = false; // target was picked by a seek: an ad must not move it
   let localReady = false;
   let localAd = false;
   let peerAd = false;
   let adDeadline = 0;
   let placed = false;
+  let started = false;
   let graceEnd: number | undefined;
   let guestReady = false;
   let lead = 300;
@@ -35,10 +39,14 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let outstanding: number | undefined;
   let drift = 0;
   let corrected = false;
+  let heard = false;
+  const early: Message[] = [];
   let cancelStart: (() => void) | undefined;
   let cancelTick: (() => void) | undefined;
 
   function send(message: Message) {
+    // The other engine may start later and would miss this.
+    if (!heard && message.kind !== 'ping' && message.kind !== 'stop') { early.push(message); return; }
     link.send(JSON.stringify({version: 1, session: link.session, content: initial.contentId, ack: seq, message}));
   }
 
@@ -53,6 +61,11 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     const state = player.read();
     if (state.phase === 'content' && state.contentId === initial.contentId) player.pause();
     if (notify) send({kind: 'stop'});
+  }
+
+  // An exception must not silently end the tick loop or leave a command undone.
+  function guard(run: () => void) {
+    try { run(); } catch (reason) { stop(`Player failed: ${(reason as Error).message}`); }
   }
 
   function safe() {
@@ -75,7 +88,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   function positionAt(position: number, running: boolean) {
     const state = player.read();
     if (state.phase !== 'content') return false;
-    if (Math.abs(state.position - position) > tolerance) player.cue(position, running);
+    if (Math.abs(state.position - position) > aligned) player.cue(position, running);
     else if (state.playing) player.pause();
     return true;
   }
@@ -86,7 +99,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     hold();
     mode = 'paused';
     desired = false;
-    positionAt(position, false);
+    target = position;
+    placed = positionAt(position, false);
     if (host) send({kind: 'pause', rev, position});
   }
 
@@ -125,28 +139,37 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     }
     if (!host) return;
     if (mode === 'calibrating') target = Math.max(target, position);
-    else if (!on) { rev++; prepare(Math.max(target, position), desired); }
-    else if (mode !== 'preparing') { rev++; prepare(position, desired, true); }
+    else if (!on) { rev++; prepare(chosen ? target : Math.max(target, position), desired); }
+    else if (mode !== 'preparing') { rev++; chosen = false; prepare(position, desired, true); }
   }
 
   function schedule(at: number) {
     mode = 'scheduled';
     const scheduled = rev;
-    cancelStart = clock.after(Math.max(0, at - timing.offset - clock.now()), () => {
+    cancelStart = clock.after(Math.max(0, at - timing.offset - clock.now()), () => guard(() => {
       if (scheduled !== rev || mode !== 'scheduled' || !safe()) return;
       mode = 'playing';
-      if (player.read().phase !== 'content') return;
-      player.play().catch(() => {
-        if (scheduled === rev && mode === 'playing') stop('Playback blocked; check autoplay permission');
-      });
+      started = false;
+      begin();
+    }));
+  }
+
+  // Retried by tick() if the player was briefly unreadable at the start time.
+  function begin() {
+    if (player.read().phase !== 'content') return;
+    started = true;
+    const current = rev;
+    player.play().catch(() => {
+      if (current === rev && mode === 'playing') stop('Playback blocked; check autoplay permission');
     });
   }
 
   function command(intent: Intent) {
     rev++;
-    const state = player.read();
     const position = intent.action === 'seek' ? intent.position
-      : state.phase === 'content' && !peerAd ? state.position : target;
+      : localAd || peerAd ? target : player.read().position;
+    if (intent.action === 'seek') chosen = true;
+    else if (!localAd && !peerAd) chosen = false;
     if (intent.action === 'pause') pause(position);
     else prepare(position, intent.action === 'play' || desired);
   }
@@ -199,6 +222,10 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     try { packet = decode(text, link.session, initial.contentId, role); }
     catch { return stop('Invalid session, content or message'); }
     const m = packet.message;
+    if (!heard) {
+      heard = true;
+      early.splice(0).forEach(send);
+    }
     // A host response already in flight must not revive a start the guest cancelled.
     if (!host && packet.ack < seq && !['pong', 'stop', 'ad'].includes(m.kind)) return;
     switch (m.kind) {
@@ -261,7 +288,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     if (mode === 'preparing') {
       if (ad) placed = false;
       else place();
-    }
+    } else if (mode === 'paused' && !placed) placed = positionAt(target, false);
+    else if (mode === 'playing' && !started) begin();
     const state = player.read();
     const content = state.phase === 'content';
     if (mode === 'preparing' && calibrated && content && placed && !localAd && !peerAd
@@ -287,14 +315,14 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
         send({kind: 'snapshot', rev, at: now, position: state.position, playing: mode === 'playing'});
       }
     }
-    cancelTick = clock.after(50, tick);
+    cancelTick = clock.after(50, () => guard(tick));
   }
 
-  const unsubscribe = link.subscribe(receive, () => stop('Disconnected', false));
-  const unlisten = player.onIntent(local);
-  if (safe()) { hold(); tick(); }
+  const unsubscribe = link.subscribe(text => guard(() => receive(text)), () => stop('Disconnected', false));
+  const unlisten = player.onIntent(intent => guard(() => local(intent)));
+  guard(() => { if (safe()) { hold(); tick(); } });
   return {
-    status: () => ({mode, rev, localAd, peerAd, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
+    status: () => ({mode, rev, desired, playing: player.read().playing, localAd, peerAd, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
     close: () => stop('Closed'),
   };
 }

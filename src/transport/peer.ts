@@ -24,6 +24,7 @@ export class Peer {
   private heartbeat = 0;
   private lastReply = 0;
   private sent = 0;
+  private run = 0; // Counts restarts, so messages of an earlier engine are dropped.
   private verified = false;
   private phase: 'gathering' | 'offer' | 'answer' | 'connecting' | 'connected' | 'closed' = 'gathering';
   private code = '';
@@ -53,7 +54,9 @@ export class Peer {
   transport(): Transport {
     return {
       session: this.session,
-      send: text => { if (this.phase === 'connected') this.channel!.send(text); },
+      send: text => {
+        if (this.phase === 'connected' && this.channel!.readyState === 'open') this.channel!.send(this.run + text);
+      },
       subscribe: (receive, lost) => {
         this.receive = receive;
         this.lost = lost;
@@ -63,7 +66,7 @@ export class Peer {
   }
 
   requestSync() {
-    if (this.phase === 'connected') this.channel!.send('sync');
+    if (this.phase === 'connected') this.channel!.send(`sync:${++this.run}`);
   }
 
   private timeout(ms: number, reason: string) {
@@ -162,10 +165,15 @@ export class Peer {
           clearTimeout(this.deadline);
           this.onsync?.();
         }
-      } else if (data === 'sync') {
+      } else if (typeof data === 'string' && /^sync:\d{1,9}$/.test(data)) {
+        const run = Number(data.slice(5));
+        if (run <= this.run) return; // Both asked at once.
+        this.run = run;
+        this.lost?.();
         if (this.phase === 'connected') this.onsync?.();
-      } else if (typeof data === 'string' && data.startsWith('{')) {
-        this.receive?.(data); // No engine running: drop it.
+      } else if (typeof data === 'string' && /^\d{1,9}\{/.test(data)) {
+        const start = data.indexOf('{');
+        if (Number(data.slice(0, start)) === this.run) this.receive?.(data.slice(start)); // No engine running: drop it.
       } else this.close('Unexpected peer message');
     };
   }

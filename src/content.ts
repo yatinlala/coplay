@@ -15,7 +15,6 @@ export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' }
   | { action: 'accept'; text: string };
 let peer: Peer | undefined;
 let engine: ReturnType<typeof synchronize> | undefined;
-let adapter: Awaited<ReturnType<typeof peacockPlayer>> | undefined;
 let starting = false;
 let syncError = '';
 
@@ -31,14 +30,19 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
   if (starting || (engine && engine.status().mode !== 'stopped')) return;
   starting = true;
   syncError = '';
+  // A restart pauses both players first; carry on as before it.
+  const last = engine?.status();
+  const resume = last && ['Closed', 'Disconnected'].includes(last.error) ? last.desired : undefined;
   engine = undefined;
-  adapter?.close();
-  adapter = undefined;
   try {
     const next = await peacockPlayer();
     if (current.status().phase !== 'connected') return next.close();
-    adapter = next;
-    engine = synchronize(role, next, current.transport(), clock);
+    // The adapter seeks after ads, so it must not outlive the engine.
+    const player = {...next, onIntent(listener: Parameters<typeof next.onIntent>[0]) {
+      const unlisten = next.onIntent(listener);
+      return () => { unlisten(); next.close(); };
+    }};
+    engine = synchronize(role, player, current.transport(), clock, resume);
   } catch (error) {
     syncError = (error as Error).message;
   } finally {
@@ -50,7 +54,7 @@ function pairStatus() {
   const sync = engine?.status();
   return {
     ...(peer?.status() ?? {phase: 'idle' as const}),
-    ad: sync?.localAd ? (adapter?.read().playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
+    ad: sync?.localAd ? (sync.playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
     sync: starting ? 'starting' : sync?.mode ?? 'stopped',
     syncError: sync?.error || syncError,
   };

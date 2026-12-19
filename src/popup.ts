@@ -42,7 +42,10 @@ async function init() {
   }
   try { await send('status'); } catch (reason) { fail(reason as Error); return; }
   button('pair').onclick = () => {
-    void chrome.tabs.create({url: chrome.runtime.getURL('pair.html?tab=' + tab.id)});
+    // A tab would hide Peacock, and Chrome slows timers in hidden tabs.
+    void chrome.windows.create({
+      url: chrome.runtime.getURL('pair.html?tab=' + tab.id), type: 'popup', width: 560, height: 680,
+    });
   };
   for (const id of ['play', 'pause', 'seek', 'record', 'export'] as const) {
     button(id).onclick = () => {

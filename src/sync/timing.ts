@@ -8,6 +8,7 @@ export class Timing {
     const rtt = (t3 - t0) - (t2 - t1);
     if (rtt < 0 || rtt > 5000) return false;
     const offset = ((t1 - t0) + (t2 - t3)) / 2;
+    const best = Math.min(...this.samples);
     this.samples.push(rtt);
     if (this.samples.length > 12) this.samples.shift();
     if (this.samples.length === 1) {
@@ -16,7 +17,9 @@ export class Timing {
     } else {
       this.jitter += (Math.abs(rtt - this.rtt) - this.jitter) / 4;
       this.rtt += (rtt - this.rtt) / 4;
-      if (rtt <= Math.min(...this.samples) + 30) this.offset += (offset - this.offset) / 4;
+      // A much faster reply beats all earlier ones; averaging would keep their error.
+      if (rtt < best - 30) this.offset = offset;
+      else if (rtt <= best + 30) this.offset += (offset - this.offset) / 4;
     }
     return true;
   }
