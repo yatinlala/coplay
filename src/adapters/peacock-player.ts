@@ -36,12 +36,12 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   const video = found;
   let offset: number | undefined;
   let goal: { position: number; coarse: boolean; pause?: boolean; back?: number; tries?: number; at?: number;
-    unsure?: { since: number; wait: number; from?: number }; user?: { from?: number } } | undefined;
+    unsure?: { since: number; wait: number; from?: number; exact?: boolean }; user?: { from?: number; near?: number } } | undefined;
   let playing = !video.paused;
   // From the first sign of an ad until the offset is measured again.
   // `landing`: Peacock itself still has to seek to the target. `user`: to an
   // unknown one. `seen`, `gone`: the countdown appeared, and when it disappeared.
-  let ad: { entry: number; began: number; landing?: boolean; user?: boolean; since?: number; gone?: number; stuck?: number; seen?: boolean; settle: number } | undefined;
+  let ad: { entry: number; began: number; landing?: boolean; user?: boolean; since?: number; gone?: number; stuck?: number; seen?: boolean; held?: boolean; settle: number } | undefined;
   let picked: { position: number; at: number } | undefined; // not yet followed by a seek
   let pressed = -Infinity;
   let last = 0;
@@ -69,7 +69,8 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
 
   // A commanded seek counts as done, or a new command would aim at its halfway point.
   function position() {
-    return goal && goal.back === undefined ? goal.position : content();
+    const commanded = goal?.back === undefined ? goal?.unsure?.from ?? goal?.position : video.paused ? goal.user?.from : undefined;
+    return commanded ?? content();
   }
 
   let restore: ReturnType<typeof setTimeout> | undefined;
@@ -91,7 +92,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     normalSpeed();
     last = entry ?? position();
     offset = goal = undefined;
-    ad = {entry: last, began: performance.now(), landing: settle > 300, settle};
+    ad = {entry: last, began: performance.now(), landing: settle > 300, held: settle === Infinity, settle: Math.min(settle, 5000)};
   }
 
   // A seek made while playing starts an unwatched ad up to a second before the
@@ -100,7 +101,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // a suspected ad, or 0 for content.
   function suspect(target: number) {
     const next = video.currentTime - target;
-    if (video.paused) return 0; // Then the countdown is there at once.
+    if (video.paused) return 0; // See `unknown`.
     if (next < -0.5) return 5000;
     if (offset !== undefined) {
       if (Math.abs(next - offset) < 0.5) return 0;
@@ -118,13 +119,13 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // Seek to a known second to learn the offset, then return to where we were.
   // Stay clear of a break just passed: landing on its edge replays it silently.
   // But just before a break that lands behind it, so try both.
-  function measure(near: number, back = video.currentTime, tries = 0, user?: { from?: number }) {
+  function measure(near: number, back = video.currentTime, tries = 0, user?: { from?: number; near?: number }) {
     normalSpeed();
     const max = Number(slider()!.max);
     const ahead = Math.floor(near) + (ad || tries % 4 === 0 || tries % 4 === 3 ? 3 : 0);
     const target = Math.max(0, ahead < max ? ahead : Math.floor(max) - 2);
     note('measure (target, back)', target, back);
-    goal = {position: target, coarse: true, back, tries, user};
+    goal = {position: target, coarse: true, back, tries, user, at: performance.now()};
     seekPeacock(target);
   }
 
@@ -148,21 +149,28 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       goal = undefined;
       return;
     }
+    // The trial seek did nothing: this is an ad waiting for play.
+    if (goal?.user?.near !== undefined && !goal.tries && video.paused && !video.seeking && performance.now() - goal.at! > 1500) waiting();
     const moving = video.paused || video.currentTime !== before;
     if (!video.seeking) before = video.currentTime;
     if (goal?.unsure) {
       const { unsure } = goal;
       const shown = ui();
-      if (shown !== undefined) goal.position = shown;
+      // The scrubber ticks on while paused, so keep an exact target.
+      if (shown !== undefined && !unsure.exact) goal.position = shown;
       if (video.seeking || shown === undefined) unsure.since = performance.now();
       else if (performance.now() - unsure.since > unsure.wait) {
         if (goal.pause) setPlaying(false);
-        measure(shown, video.currentTime, 0, {from: unsure.from});
+        measure(goal.position, video.currentTime, 0, {from: unsure.from, near: goal.position});
       }
       return;
     }
     if (!ad) return;
     const now = performance.now();
+    if (ad.held && video.paused) {
+      ad.since = ad.gone = ad.stuck = undefined;
+      return;
+    }
     // The countdown can vanish long before the ad ends. Only a stuck video without
     // either countdown or content is a failure, e.g. an error screen.
     ad.gone ??= now;
@@ -195,15 +203,27 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
 
   // The buttons can move the video before the scrubber follows, which looks like
   // an unknown offset. Measure once it's quiet; a countdown may still appear.
-  function doubt(shown: number, from?: number, pause?: boolean) {
+  function doubt(shown: number, from?: number, pause?: boolean, exact = false) {
     const wait = video.paused ? 400 : Math.max(1500, suspect(shown));
     offset ??= video.currentTime - shown;
-    goal = {position: shown, coarse: true, pause, at: performance.now(), unsure: {since: performance.now(), wait, from}};
+    goal = {position: shown, coarse: true, pause, at: performance.now(), unsure: {since: performance.now(), wait, from, exact}};
+  }
+
+  // While paused an ad may wait without a countdown, ignoring all but play. The
+  // scrubber is already on the target, so only a trial seek can tell.
+  function waiting() {
+    const { from, near } = goal!.user!;
+    enterAd(from ?? near, Infinity);
+    report(from);
+  }
+
+  function unknown(next: number) {
+    if (offset !== undefined && next < offset - 1.5 && video.currentTime > before) return true;
+    return !offsets.some(known => Math.abs(known - next) < 1.5);
   }
 
   function unfamiliar(shown: number) {
-    const next = video.currentTime - shown;
-    return performance.now() - pressed < 1500 && !offsets.some(known => Math.abs(known - next) < 1.5);
+    return performance.now() - pressed < 1500 && unknown(video.currentTime - shown);
   }
 
   function coarse(target: number, pause?: boolean) {
@@ -264,14 +284,19 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       if (goal.back === undefined && pressed > goal.at! - 300 && unfamiliar(Math.floor(goal.position))) {
         return doubt(shown, goal.position, goal.pause);
       }
+      if (goal.user?.near !== undefined && !goal.tries && video.paused && Math.abs(video.currentTime - goal.back!) < 0.5) return waiting();
       const wait = goal.back === undefined ? suspect(Math.floor(goal.position)) : 0;
       if (wait) return enterAd(goal.position, wait);
+      if (goal.back === undefined && video.paused && unknown(video.currentTime - Math.floor(goal.position))) {
+        return doubt(Math.floor(goal.position), goal.position, goal.pause, true);
+      }
       setOffset(video.currentTime - Math.floor(goal.position));
       if (goal.pause) setPlaying(false);
       return;
     }
     // The player hops over stalls by itself. Nothing changes: raw time still counts.
-    if (!ad && !goal && chosen === undefined && offset !== undefined && Math.abs(video.currentTime - before) < 1.5) return;
+    if (!ad && !goal && chosen === undefined && offset !== undefined && Math.abs(video.currentTime - before) < 1.5
+        && (now - pressed > 1500 || Math.abs(video.currentTime - offset - shown) < 3)) return;
     goal = undefined;
     picked = undefined;
     normalSpeed();
@@ -298,6 +323,10 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     if (chosen === undefined && offset !== undefined && unfamiliar(shown)) return doubt(shown);
     const wait = suspect(shown);
     if (wait) enterAd(shown, wait);
+    else if (video.paused && (offset !== undefined || video.currentTime < shown - 1) && unknown(video.currentTime - shown)) {
+      tell({action: 'seek', position: shown});
+      return doubt(shown, shown, false, chosen !== undefined);
+    }
     // A nearby value is the same segment; the existing offset is as good.
     else if (offset === undefined || Math.abs(video.currentTime - shown - offset) >= 1.5) {
       setOffset(video.currentTime - shown);
@@ -310,7 +339,9 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     if (!goal || goal.unsure || video.seeking || offset === undefined) return;
     const { coarse, position: target, back, tries = 0, user } = goal;
     if (!coarse) return finish();
-    const resume = back === undefined ? target : back - offset;
+    let resume = back === undefined ? target : back - offset;
+    // Back to the exact target of a command, not just its whole second.
+    if (user?.from !== undefined && video.paused && Math.abs(resume - user.from) < 1.5) resume = user.from;
     // A break lies in between, or the scrubber was wrong. Measure closer by.
     if (back !== undefined && Math.abs(resume - target) > 5) {
       if (tries === 5) return finish();

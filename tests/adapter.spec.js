@@ -310,7 +310,7 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
     const r = await page.evaluate(async seed => {
       let x = seed * 7919 + 17; const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
       const of = a => a[Math.floor(rnd() * a.length)];
-      const b = await begin({at: 30 + rnd() * 20, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), seekMs: of([70, 150, 380]), landDelay: of([5, 60]), late: of([0, 300, 900]), uiLag: of([0, 20, 200]),
+      const b = await begin({at: 30 + rnd() * 20, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), quiet: rnd() < .4, seekMs: of([70, 150, 380]), landDelay: of([5, 60]), late: of([0, 300, 900]), uiLag: of([0, 20, 200]),
         breaks: [{at: 80 + Math.floor(rnd() * 20), length: of([15, 30.03, 60.06]), watched: rnd() < .5}, {at: 150, length: of([15, 30.03, 90.1]), watched: rnd() < .5}]});
       const notes = [], problems = [];
       const trace = window.trace ?? []; trace.length = 0;
@@ -322,7 +322,7 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
         const what = of(['play', 'pause', 'pick', 'jump', 'seek', 'cue', 'aplay', 'apause', 'nudge']);
         let want; const was = b.sim.paused;
         if (what === 'play' || what === 'pause') { b.sim.user[what](); if (was === (what === 'play')) want = what; }
-        else if (what === 'pick' && b.sim.slider().isConnected) { do want = Math.floor(rnd() * 250); while (near(want)); b.sim.user.pick(want); }
+        else if (what === 'pick' && b.sim.slider().isConnected && !b.sim.hidden()) { do want = Math.floor(rnd() * 250); while (near(want)); b.sim.user.pick(want); }
         else if (what === 'jump' && content && !near(b.sim.content() + 10)) { want = 'jump'; b.sim.user.jump(10); }
         else if (!content) ;
         else if (what === 'aplay') void b.player.play();
@@ -408,4 +408,32 @@ test('a button pressed while our own seek is in flight never corrupts the positi
       expect.soft(Math.abs(last?.position - r.wanted), `${playing} lag ${uiLag} gap ${gap} by ${by}: ${JSON.stringify(r.intents)} real ${r.real}`).toBeLessThan(playing ? 4 : 0.2);
     });
   }
+});
+
+test('an ad that waits silently after a seek while paused is recognised, then followed', async ({page}) => {
+  // The second break starts right after a watched one, so its offset is new but not too small.
+  for (const breaks of [[{at: 100, length: 90.1}], [{at: 60, watched: true}, {at: 100, length: 90.1}], [{at: 60, length: 60.06, watched: true}, {at: 62, length: 30}]])
+    for (const how of ['pick', 'seek', 'jump']) for (const to of [breaks.at(-1).at + 2, 150]) {
+      if (how === 'jump' && to === 150) continue;
+      const r = await page.evaluate(async ([breaks, how, to]) => {
+        const b = await begin({at: breaks.at(-1).at - 6.5, quiet: true, breaks});
+        const before = b.player.read().phase;
+        if (how === 'pick') b.sim.user.pick(to);
+        else if (how === 'seek') b.player.seek(to);
+        else b.sim.user.jump(10);
+        await b.run(4000);
+        const held = b.player.read().phase, left = b.sim.log.length;
+        await b.run(120000);
+        const later = b.player.read().phase, touched = b.sim.log.length - left;
+        b.sim.user.play();
+        await b.run(5000);
+        await b.content();
+        return b.end({before, held, later, touched});
+      }, [breaks, how, to]);
+      await test.step(`${how} ${to} breaks ${JSON.stringify(breaks)}`, () => {
+        if (r.before !== 'content' || r.error) return;
+        expect.soft([r.held, r.later, r.touched], `${how} ${to} ${breaks.length} ${JSON.stringify(r.intents)}`).toEqual(['ad', 'ad', 0]);
+        clean({...r, bad: r.bad.filter(b => !b.startsWith('content reported'))}, {at: to, within: 8});
+      });
+    }
 });

@@ -49,7 +49,7 @@ export function installSim() {
     let seq = 0, acting = 'adapter', readyState = 4;
     const fire = type => setTimeout(() => v.dispatchEvent(new Event(type)), 1);
     const inAd = () => !!ad || !!document.querySelector('[data-testid=countdown]');
-    function guard(what) { log.push({now, who: acting, what}); if (acting === 'adapter' && inAd()) violations.push(what + ' during ad'); }
+    function guard(what) { log.push({now, who: acting, what}); if (acting === 'adapter' && inAd() && !(ad?.hidden && what.startsWith('slider'))) violations.push(what + ' during ad'); }
     function move(to) {
       t = Math.min(Math.max(0, to), duration); ended = false;
       const me = ++seq; seeking = me;
@@ -60,7 +60,7 @@ export function installSim() {
     def('currentTime', () => t, x => { guard('raw ' + x.toFixed(3)); move(x); });
     def('paused', () => paused); def('seeking', () => seeking !== null); def('ended', () => ended);
     def('readyState', () => seeking ? 1 : readyState); def('duration', () => duration);
-    v.play = async () => { guard('play'); if (paused) { paused = false; fire('play'); } };
+    v.play = async () => { guard('play'); if (paused) { paused = false; fire('play'); if (ad?.hidden) setTimeout(() => enter(ad.b), 60); } };
     v.pause = () => { guard('pause'); if (!paused) { paused = true; fire('pause'); } };
     let s, dragging = false, chosen;
     function slider(value) {
@@ -75,12 +75,15 @@ export function installSim() {
     }
     function go(c, button) {
       if (gone) return;
+      if (ad?.hidden) { s.value = c; return; } // Seen live: ignored until play.
       wrong = 0;
       if (ad) { ad = null; landing = undefined; } // Unrecorded: assume a seek before the countdown calls the ad off.
       const from = content(t);
       const b = breaks.find(b => !b.watched && b.at <= c && b.at >= from - .01);
       if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: now}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }
+      // Seen live: a seek while paused can stop at the ad without any sign of it.
+      else if (b && paused && o.quiet) { landing = c; ad = {b, n: 0, since: now, hidden: true}; s.value = c; move(b.raw + .01); }
       else if (b) { landing = c; enter(b); setTimeout(() => move(b.raw + .01), o.countdownLead); }
       else {
         // Seen live: the buttons move the video before the scrubber follows.
@@ -140,7 +143,7 @@ export function installSim() {
     return {
       v, log, violations, breaks, raw, content: () => content(t), time: () => t,
       silent: () => !ad && breaks.some(b => t > b.raw + .05 && t < b.raw + b.length - .05),
-      inAd, get paused() { return paused; }, seeking: () => seeking !== null, slider: () => s,
+      inAd, hidden: () => !!ad?.hidden, get paused() { return paused; }, seeking: () => seeking !== null, slider: () => s,
       // The player hops over a stall by itself while the scrubber has rounded up.
       stutter: by => { s.value = Math.ceil(content(t)); move(t + by); },
       rerender: () => slider(s.value),
