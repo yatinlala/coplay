@@ -138,8 +138,8 @@ export class Peer {
       return;
     }
     this.channel = channel;
-    channel.onclose = () => this.close('Peer disconnected');
-    channel.onerror = () => this.close('Data channel failed');
+    channel.onclose = () => this.close('The other side left or lost the connection');
+    channel.onerror = () => this.close('The other side left or lost the connection');
     channel.onopen = () => {
       if (this.phase === 'closed') return;
       this.timeout(15000, 'Handshake timed out');
