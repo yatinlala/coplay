@@ -15,7 +15,7 @@ Both people need the **same version** of Finger and their own Peacock login.
 1. Unzip `finger-<version>.zip`. Open `chrome://extensions`, enable Developer
    mode, click **Load unpacked** and pick the folder containing `manifest.json`.
    Remove any older copy of Finger. Reload Peacock if it was already open.
-2. Both open the same episode. Click Finger, then **Direct pairing test**.
+2. Both open the same episode. Click Finger, then **Watch together**.
 3. One clicks **Create invitation**, then **Copy code**, and sends it privately.
    The other pastes it, clicks **Join** and sends the answer back. The first
    pastes the answer and clicks **Connect**. Leave **Local test only** unchecked.

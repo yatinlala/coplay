@@ -6,9 +6,9 @@ const path = resolve('dist');
 const id = createHash('sha256').update(path).digest('hex').slice(0, 32)
   .replace(/./g, digit => String.fromCharCode(97 + parseInt(digit, 16)));
 
-export function profile() {
+export function profile(executablePath = process.env.CHROMIUM) {
   return chromium.launchPersistentContext('', {
-    channel: 'chromium', executablePath: process.env.CHROMIUM,
+    channel: 'chromium', executablePath,
     args: [`--disable-extensions-except=${path}`, `--load-extension=${path}`],
   });
 }

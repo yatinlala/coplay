@@ -6,6 +6,7 @@ export interface Bundle {
   session: string;
   secret: string;
   created: number;
+  version: string;
   type: 'offer' | 'answer';
   sdp: string;
 }
@@ -45,6 +46,11 @@ export async function decode(text: string, type: Bundle['type']): Promise<Bundle
     data = await unpack(text.slice(prefix.length));
   } catch {
     throw new Error('Damaged or incomplete pairing code. Copy the entire code again.');
+  }
+  const own = chrome.runtime.getManifest().version;
+  if (data?.version !== own) {
+    const theirs = typeof data?.version === 'string' && /^[\d.]{1,20}$/.test(data.version) ? data.version : 'an older version';
+    throw new Error(`You have Finger ${own}, they have ${theirs}. Install the same version on both and reload Peacock.`);
   }
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
   if (!data || typeof data.session !== 'string' || !uuid.test(data.session) ||

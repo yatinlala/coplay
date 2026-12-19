@@ -9,6 +9,11 @@ function note(what: string, ...numbers: (number | undefined)[]) {
   if (trace.length > 2000) trace.splice(0, 500);
 }
 
+// When the video last paused without a click or key. That can be a headphone
+// button, or Peacock taking the video down because of an error.
+let unexplained = -Infinity;
+export const unexplainedPause = () => unexplained;
+
 const settle = 20000;
 const speedup = 0.08;
 
@@ -356,6 +361,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   function onToggle() {
     if (video.paused === !playing || video.ended) return;
     playing = !video.paused;
+    if (!playing && performance.now() - pressed > 1500) unexplained = performance.now();
     tell({action: playing ? 'play' : 'pause'});
   }
 

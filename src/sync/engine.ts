@@ -342,6 +342,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   guard(() => { if (safe()) { hold(); tick(); } });
   return {
     status: () => ({mode, rev, desired, playing: player.read().playing, position: player.read().position, localAd, peerAd, ready: localReady, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
+    play: () => guard(() => local({action: 'play'})),
     close: () => stop('Closed'),
   };
 }

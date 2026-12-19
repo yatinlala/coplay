@@ -1,22 +1,26 @@
 import { Peer } from './transport/peer';
-import { contentId, peacockPlayer, peacockReady, trace } from './adapters/peacock-player';
+import { contentId, peacockPlayer, peacockReady, trace, unexplainedPause } from './adapters/peacock-player';
 import { synchronize } from './sync/engine';
 import type { Clock } from './sync/contracts';
 import { decode } from './transport/bundle';
 import { peacock as player } from './adapters/peacock';
 import { diagnostics } from './diagnostics';
+import { note, report } from './report';
+import { describe } from './status';
+import { overlay } from './overlay';
 
 const probe = diagnostics(player);
 export type Status = ReturnType<typeof probe.status>;
 export type Action = 'status' | 'start' | 'stop' | 'export' | 'play' | 'pause' | 'seek';
 
-export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' | 'trace' }
+export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' | 'trace' | 'report' }
   | { action: 'create' | 'join'; localOnly: boolean; text: string }
   | { action: 'accept'; text: string };
 let peer: Peer | undefined;
 let engine: ReturnType<typeof synchronize> | undefined;
 let starting = false;
 let syncError = '';
+let interrupted = false; // Peacock, not a person, stopped the playing video
 let used: { video: unknown; content: string } | undefined; // by the latest engine
 
 const clock: Clock = {
@@ -53,6 +57,8 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
       return () => { unlisten(); ready.close(); };
     }};
     engine = synchronize(role, held, current.transport(), clock, resume);
+    if (interrupted) engine.play();
+    interrupted = false;
   } catch (error) {
     syncError = (error as Error).message;
   } finally {
@@ -70,14 +76,46 @@ function resync() {
 // After a network or playback error, Peacock returns with a new player. Also
 // start again once someone opened another episode.
 setInterval(() => {
-  if (peer?.status().phase !== 'connected' || starting || !used || !peacockReady()) return;
+  if (peer?.status().phase !== 'connected' || starting || !used) return;
+  if (player.video() !== used.video && performance.now() - unexplainedPause() < 5000) interrupted = true;
+  if (!peacockReady()) return;
   if (player.video() !== used.video || contentId() !== used.content) resync();
 }, 1000);
 
-function pairStatus() {
+// Show and record what is going on.
+let last = '';
+let sampled = 0;
+let paired = false;
+let ended = 0;
+setInterval(() => {
+  if (!peer && !last) return;
+  const status = pairStatus();
+  const now = performance.now();
+  const key = [status.phase, 'away' in status && status.away ? 'away' : '', status.sync, status.ad, status.lost ? 'no video' : '',
+    status.syncError, 'error' in status ? status.error : ''].filter(Boolean).join(' | ');
+  if (key !== last || (status.phase === 'connected' && now - sampled > 10000)) {
+    note(`${key} @${status.position?.toFixed(2) ?? '?'}` + ('rtt' in status ? ` rtt ${status.rtt}` : ''));
+    last = key;
+    sampled = now;
+  }
+  if (status.phase === 'connected') {
+    paired = true;
+    ended = 0;
+    overlay(status.text, !status.away && !status.lost && !status.ad && ['playing', 'paused'].includes(status.sync));
+  } else if (paired && status.phase === 'closed') {
+    ended ||= now;
+    overlay(now - ended < 20000 ? `${status.error || 'Disconnected'} · no longer in sync` : '', false);
+  } else {
+    paired = false;
+    overlay('', false);
+  }
+}, 250);
+
+function state() {
   const sync = engine?.status();
+  const link = peer?.status();
   return {
-    ...(peer?.status() ?? {phase: 'idle' as const}),
+    ...(link ?? {phase: 'idle' as const}),
     ad: sync?.localAd ? (sync.playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
     sync: starting ? 'starting' : sync?.mode ?? 'stopped',
     syncError: sync?.error || syncError,
@@ -86,11 +124,17 @@ function pairStatus() {
     position: sync?.position,
   };
 }
+export type State = ReturnType<typeof state>;
+const pairStatus = () => ({...state(), text: describe(state())});
 export type PairStatus = ReturnType<typeof pairStatus>;
 
 async function pairing(request: PairAction) {
   switch (request.action) {
     case 'trace': return {...pairStatus(), trace};
+    case 'report': {
+      const {code: _, ...state} = {code: '', ...pairStatus()};
+      return report({...state, ...engine?.status()}, trace);
+    }
     case 'inspect': break;
     case 'disconnect': peer?.close(); peer = undefined; break;
     case 'create':
@@ -101,6 +145,9 @@ async function pairing(request: PairAction) {
       peer = next;
       engine = undefined;
       syncError = '';
+      interrupted = false;
+      // Late messages brought both up to date, unless a side stopped meanwhile.
+      next.onreturn = () => { if (!starting && engine?.status().mode === 'stopped') resync(); };
       next.onsync = () => void startSync(next, invite ? 'guest' : 'host');
       next.start(invite).catch(error => next.close(error.message));
       break;

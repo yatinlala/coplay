@@ -8,7 +8,7 @@ import { generator } from './fuzz.js';
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier.endsWith('/peacock-player')) {
-      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a); export const peacockReady = () => globalThis.fakeReady(); export const contentId = () => globalThis.fakeContent(); export const trace = []'), shortCircuit: true};
+      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a); export const peacockReady = () => globalThis.fakeReady(); export const contentId = () => globalThis.fakeContent(); export const trace = []; export const unexplainedPause = () => globalThis.fakeUnexplained()'), shortCircuit: true};
     }
     if (specifier.startsWith('.') && context.parentURL?.includes('/src/') && !/\.ts$/.test(specifier)) specifier += '.ts';
     return next(specifier, context);
@@ -22,7 +22,8 @@ let errors = [];
 const timer = (fn, ms, every) => { const id = ++ids; queue.set(id, {at: now + Math.max(0, ms || 0), fn, every}); return id; };
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
-globalThis.document = {querySelector: () => null, querySelectorAll: () => [], addEventListener() {}};
+globalThis.document = {querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+  createElement: () => ({style: {}, dataset: {}, setAttribute() {}, attachShadow: () => ({appendChild: child => child}), remove() {}}), documentElement: {append() {}}};
 globalThis.location = {pathname: '/movie', hostname: 'x', href: 'x'};
 
 async function advance(ms) {
@@ -49,7 +50,7 @@ class Channel {
   }
 }
 globalThis.RTCPeerConnection = class {
-  iceGatheringState = 'complete'; signalingState = 'stable';
+  sctp = {state: 'connected'}; iceGatheringState = 'complete'; signalingState = 'stable';
   constructor() { this.id = pcs.push(this) - 1; }
   createDataChannel(label) { return this.channel = new Channel(label); }
   async setLocalDescription() { this.localDescription = {sdp: `v=0\r\nm=application ${this.id}\r\na=candidate:1 typ host`}; }
@@ -79,7 +80,7 @@ export async function wiring({ready = () => 200} = {}) {
   performance.now = () => now;
   async function side(name) {
     let handler;
-    globalThis.chrome = {runtime: {onMessage: {addListener: fn => { handler = fn; }}}};
+    globalThis.chrome = {runtime: {getManifest: () => ({version: '1.0'}), onMessage: {addListener: fn => { handler = fn; }}}};
     await import(`${src}/content.ts?${++loads}`);
     const self = {name, video: {position: 20, since: 0, playing: false, phase: 'content', seeking: false}, open: 0, limit: Infinity, controlled: 0};
     const v = self.video;
@@ -116,6 +117,7 @@ export async function wiring({ready = () => 200} = {}) {
   host.element = {}; guest.element = {};
   document.querySelector = selector => selector.startsWith('video') ? pick().element ?? null : null;
   globalThis.fakeReady = () => !pick().away;
+  globalThis.fakeUnexplained = () => pick().unexplained ?? -Infinity;
   globalThis.fakeContent = () => pick().content ?? '/movie';
   const offer = async (s, request, phase) => {
     await s.send(request);
@@ -268,5 +270,47 @@ test('starts again by itself when a video returns or both open the next episode'
     await w.advance(8000);
     assert.match(await w.modes(), /^playing\/playing/);
     assert.deepEqual(w.errors(), []);
+  }
+});
+
+test('a pause caused by the error page does not leave both paused afterwards', async () => {
+  for (const name of ['host', 'guest']) for (const person of [false, true]) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.guest.user('play');
+    await w.advance(3000);
+    const self = w[name];
+    self.user('pause');
+    if (!person) self.unexplained = performance.now();
+    await w.advance(1200);
+    self.element = undefined;
+    self.away = true;
+    self.video.phase = 'unknown';
+    await w.advance(30000);
+    self.element = {};
+    self.away = false;
+    self.video.phase = 'content';
+    await w.advance(9000);
+    assert.match(await w.modes(), person ? /^paused\/paused/ : /^playing\/playing/, `${name} ${person}`);
+  }
+});
+
+test('a connection that comes back starts a stopped party again', async () => {
+  for (const seconds of [10, 40, 90, 300]) for (const action of ['none', 'pause', 'seek']) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.guest.user('play');
+    await w.advance(3000);
+    const back = now + seconds * 1000;
+    setLatency(() => Math.max(40, back - now)); // reliable: late, not lost
+    if (action !== 'none') w.guest.user(action, 300);
+    await w.advance(seconds * 1000 - 100);
+    assert.equal((await w.host.status()).away, true);
+    assert.equal((await w.host.status()).phase, 'connected');
+    await w.advance(12000);
+    assert.equal((await w.host.status()).away, false);
+    assert.match(await w.modes(), synced, `${seconds} ${action}`);
+    if (action !== 'seek' || seconds < 50) assert.match(await w.modes(), action === 'pause' ? /^paused/ : /^playing/, `${seconds} ${action}`);
+    assert.ok(Math.abs(w.host.read().position - w.guest.read().position) < 0.3, `${seconds} ${action}`);
   }
 });

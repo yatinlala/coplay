@@ -33,22 +33,13 @@ function render(status: Status) {
     code.value = 'code' in status ? status.code : '';
   }
   if (status.phase === 'connected') {
-    const ad = status.sync === 'stopped' ? '' : status.ad === 'held' ? 'An ad is paused on your side · press play in Peacock'
-      : status.ad === 'local' ? 'Ad break on your side · sync resumes after it'
-      : status.ad === 'peer' ? 'Waiting for their ad to finish…' : '';
-    el('sync').textContent = status.lost ? 'Your video is gone · dismiss the error in Peacock or open the episode again'
-      : [ad || (status.sync === 'preparing' && status.ready ? 'Waiting for their video to load…' : modes[status.sync]), status.syncError].filter(Boolean).join(' · ');
+    el('sync').textContent = status.text;
+    el('status').textContent = status.away ? 'Reconnecting…' : titles.connected;
   }
   el('detail').textContent = status.phase === 'connected'
     ? `${status.path} · RTT ${status.rtt ?? '…'} ms` : status.phase === 'closed'
     ? status.error : next === 'answer' ? 'Waiting for your friend to connect…' : '';
 }
-
-const modes: Record<string, string> = {
-  starting: 'Waiting for your video · open the same one, outside of ads', calibrating: 'Waiting for the other player…', waiting: 'Waiting for host…',
-  preparing: 'Loading your video…', scheduled: 'Starting…', playing: 'In sync · playing',
-  paused: 'In sync · paused', stopped: 'Sync stopped',
-};
 
 let revision = 0;
 let pending = false;
@@ -64,7 +55,7 @@ async function send(request: PairAction) {
   } catch (reason) {
     clearInterval(timer);
     render({phase: 'idle'});
-    el('start').hidden = el('options').hidden = el('incoming').hidden = true;
+    el('start').hidden = el('options').hidden = el('incoming').hidden = el('save').hidden = true;
     el('status').textContent = 'Player tab unavailable';
     error.textContent = `Reopen pairing from Peacock. ${(reason as Error).message}`;
   } finally {
@@ -77,6 +68,14 @@ el('submit').onclick = () => send(phase === 'offer' ? {action: 'accept', text: i
   : {action: 'join', text: input.value, localOnly: local.checked});
 el('reset').onclick = () => send({action: 'disconnect'});
 el('resync').onclick = () => send({action: 'sync'});
+el('save').onclick = async () => {
+  const result = await chrome.tabs.sendMessage(tab, {action: 'report'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 1)], {type: 'application/json'}));
+  link.download = `finger-report-${result.saved.slice(0, 19).replaceAll(':', '.')}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 el('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(code.value);

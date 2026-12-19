@@ -1,5 +1,10 @@
 import type { Transport } from '../sync/contracts.ts';
 import { decode, encode, lifetime, type Bundle } from './bundle';
+import { note } from '../report';
+
+// Silence after which the link counts as interrupted, and how long to keep trying.
+const quiet = 7000;
+const patience = 10 * 60_000;
 
 async function directPath(pc: RTCPeerConnection) {
   const stats = await pc.getStats();
@@ -7,6 +12,7 @@ async function directPath(pc: RTCPeerConnection) {
   const pair = stats.get(transport?.selectedCandidatePairId);
   const local = stats.get(pair?.localCandidateId)?.candidateType;
   const remote = stats.get(pair?.remoteCandidateId)?.candidateType;
+  if (!local || !remote) return; // None selected, as during an outage.
   if (![local, remote].every(type => ['host', 'srflx', 'prflx'].includes(type))) {
     throw new Error('Cannot verify a direct network path');
   }
@@ -22,7 +28,9 @@ export class Peer {
   private finishGathering?: () => void;
   private deadline = 0;
   private heartbeat = 0;
-  private lastReply = 0;
+  private heard = 0;
+  private away = false;
+  private revived = 0;
   private sent = 0;
   private run = 0; // Counts restarts, so messages of an earlier engine are dropped.
   private verified = false;
@@ -35,19 +43,23 @@ export class Peer {
   private lost?: () => void;
   // Connected, or the other side asked to start synchronizing again.
   onsync?: () => void;
+  // Messages flow again after an interruption. Nothing was lost, only late.
+  onreturn?: () => void;
 
   constructor(localOnly: boolean) {
     this.pc = new RTCPeerConnection({
       iceServers: localOnly ? [] : [{urls: 'stun:stun.l.google.com:19302'}],
     });
     this.pc.onconnectionstatechange = () => {
-      if (this.pc.connectionState === 'failed') this.close('No direct path. Check NAT or firewall.');
+      note(`link ${this.pc.connectionState}`);
+      // Once connected, failing only means an outage so far. See revive().
+      if (this.pc.connectionState === 'failed' && this.phase !== 'connected') this.close('No direct path. Check NAT or firewall.');
     };
     this.pc.ondatachannel = event => this.attach(event.channel);
   }
 
   status() {
-    return {phase: this.phase, code: this.code, path: this.path, rtt: this.rtt, error: this.error};
+    return {phase: this.phase, code: this.code, path: this.path, rtt: this.rtt, away: this.away, error: this.error};
   }
 
   // Engine messages share the channel with the handshake and heartbeat.
@@ -77,6 +89,8 @@ export class Peer {
   close(reason = '') {
     if (this.phase === 'closed') return;
     this.phase = 'closed';
+    note(`closed ${reason}`);
+    this.away = false;
     this.code = '';
     this.error = reason;
     clearTimeout(this.deadline);
@@ -109,7 +123,7 @@ export class Peer {
     }
     const sdp = pc.localDescription?.sdp;
     if (!sdp?.includes('a=candidate:')) throw new Error('No local ICE candidates');
-    const code = await encode({session: this.session, secret: this.secret, created: Date.now(), type: role, sdp});
+    const code = await encode({session: this.session, secret: this.secret, created: Date.now(), version: chrome.runtime.getManifest().version, type: role, sdp});
     if (this.phase === 'closed') return;
     this.code = code;
     this.phase = role;
@@ -139,31 +153,48 @@ export class Peer {
     }
     this.channel = channel;
     channel.onclose = () => this.close('The other side left or lost the connection');
-    channel.onerror = () => this.close('The other side left or lost the connection');
+    channel.onerror = event => {
+      note(`channel: ${(event as RTCErrorEvent).error?.message}`);
+      this.close('The other side left or lost the connection');
+    };
     channel.onopen = () => {
       if (this.phase === 'closed') return;
       this.timeout(15000, 'Handshake timed out');
-      channel.send(`hello:${this.session}:${this.remoteSecret}`);
+      // The guest's channel can open before its transport may send. Sending then
+      // kills the channel; on a lossy line that was every third connection.
+      const sctp = this.pc.sctp!;
+      const greet = () => {
+        if (sctp.state !== 'connected' || channel.readyState !== 'open') return;
+        sctp.onstatechange = null;
+        channel.send(`hello:${this.session}:${this.remoteSecret}`);
+      };
+      sctp.onstatechange = greet;
+      greet();
     };
     channel.onmessage = ({data}) => {
       if (this.phase === 'closed') return;
+      this.heard = performance.now();
       if (!this.verified) {
         if (data !== `hello:${this.session}:${this.secret}`) return this.close('Wrong session or pairing secret');
         this.verified = true;
-        this.lastReply = performance.now();
         this.heartbeat = window.setInterval(() => this.ping(), 2000);
         this.ping();
       } else if (data === 'ping') {
         channel.send('pong');
       } else if (data === 'pong' && this.sent) {
-        this.lastReply = performance.now();
-        this.rtt = Math.round(this.lastReply - this.sent);
+        // A ping sent during an outage says nothing about the connection.
+        if (!this.away) this.rtt = Math.round(this.heard - this.sent);
         this.sent = 0;
         if (this.phase !== 'connected') {
           this.phase = 'connected';
           this.code = '';
           clearTimeout(this.deadline);
+          note('connected');
           this.onsync?.();
+        } else if (this.away) {
+          this.away = false;
+          note('link back');
+          this.onreturn?.();
         }
       } else if (typeof data === 'string' && /^sync:\d{1,9}$/.test(data)) {
         const run = Number(data.slice(5));
@@ -179,17 +210,42 @@ export class Peer {
   }
 
   private async ping() {
-    if (performance.now() - this.lastReply > 15000) return this.close('Peer stopped responding');
+    const silent = performance.now() - this.heard;
+    if (silent > (this.phase === 'connected' ? patience : 15000)) return this.close('The connection was lost and did not come back');
+    if (this.phase === 'connected' && silent > quiet) {
+      if (!this.away) note('link silent');
+      this.away = true;
+      this.revive();
+    }
     try {
       const path = await directPath(this.pc);
       if (this.phase === 'closed') return;
-      this.path = path;
-      if (!this.sent) {
+      if (path && path !== this.path) note(`path ${path}`);
+      this.path = path ?? this.path;
+      if (!this.sent && this.path) {
         this.sent = performance.now();
         this.channel!.send('ping');
       }
     } catch (error) {
       this.close((error as Error).message);
+    }
+  }
+
+  // Chrome drops an address after about 20 s of silence, and ignores the same one
+  // when added again. Slightly changed it tries anew, on the same encrypted
+  // connection and without new codes. See tests/network.
+  private revive() {
+    const change = ++this.revived;
+    const {sdp = '', type} = this.pc.remoteDescription ?? {};
+    if (!type) return;
+    const usernameFragment = /^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1];
+    const sdpMid = /^a=mid:(\S+)/m.exec(sdp)?.[1] ?? '0';
+    for (const [, line] of sdp.matchAll(/^a=candidate:(.+?)\r?$/gm)) {
+      const fields = line.split(' '); // foundation component protocol priority address ...
+      fields[0] = String(change);
+      fields[3] = String(Math.max(1, Number(fields[3]) - change));
+      this.pc.addIceCandidate({candidate: 'candidate:' + fields.join(' '), sdpMid, sdpMLineIndex: 0, usernameFragment})
+        .catch(() => note('address not accepted'));
     }
   }
 }

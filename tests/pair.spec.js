@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { deflateSync, inflateSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
 import { profile, openPopup } from './browser';
 
 function change(code, fields) {
@@ -39,6 +40,8 @@ test('direct pairing in two independent profiles survives closing the pairing UI
     await expect(host.locator('#copy')).toHaveText('Copied');
     await reject(guest, offer.slice(0, -10), 'incomplete');
     await reject(guest, change(offer, {created: 0}), 'expired');
+    await reject(guest, change(offer, {version: '0.4.0'}), 'they have 0.4.0. Install the same version');
+    await reject(guest, change(offer, {version: undefined}), 'they have an older version');
     await reject(guest, change(offer, {sdp: 'x'.repeat(50000)}), 'incomplete');
     await reject(guest, change(offer, {sdp: 'v=0\r\nm=application fake\r\na=candidate:1 typ relay'}), 'Invalid direct');
     await guest.fill('#input', offer);
@@ -54,6 +57,14 @@ test('direct pairing in two independent profiles survives closing the pairing UI
       await expect(ui.locator('#detail')).toHaveText(/host → host · RTT \d+ ms/);
     }
     await host.screenshot({path: info.outputPath('connected.png')});
+    // The report explains what happened without exposing codes or addresses.
+    const saving = host.waitForEvent('download');
+    await host.click('#save');
+    const text = await readFile(await (await saving).path(), 'utf8');
+    const saved = JSON.parse(text);
+    expect(saved.events.join()).toContain('connected');
+    expect(saved.state.phase).toBe('connected');
+    expect(text).not.toMatch(/FINGER1|candidate|\.local|https?:|[0-9a-f]{8}-[0-9a-f]{4}-|(\d{1,3}\.){3}\d/i);
     const url = guest.url();
     await guest.close();
     const reopened = await b.newPage();
