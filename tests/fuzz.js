@@ -41,16 +41,16 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   }
 
   function video(name) {
-    let position = 20, since = 0, listener, buffers = 0, seeking = 0, left = 0, broken = false;
+    let position = 20, since = 0, listener, buffers = 0, seeking = 0, left = 0, rate = 1, slow = 0, broken = false;
     const p = {
       name, phase: 'content', playing, breaks: [], starts: [], blocked: false, max: Infinity, calls: 0,
       get ready() { return p.phase === 'ad' || (!buffers && !seeking); },
       read() {
-        const run = p.playing && p.ready && p.phase !== 'ad' ? (now - since) / 1000 : 0;
+        const run = p.playing && p.ready && p.phase !== 'ad' ? rate * (now - since) / 1000 : 0;
         return {contentId: 'movie', phase: p.phase, ready: p.ready, playing: p.playing, position: position + run};
       },
       onIntent(fn) { listener = fn; return () => { listener = undefined; }; },
-      pause() { control('pause'); freeze(); p.playing = false; },
+      pause() { control('pause'); freeze(); rate = 1; slow++; p.playing = false; },
       async play() {
         control('play');
         if (p.blocked) throw new Error('Autoplay denied');
@@ -58,6 +58,12 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
         freeze(); p.playing = true;
       },
       seek(to) { control('seek'); move(to); },
+      adjust(seconds) {
+        control('adjust');
+        freeze(); rate = seconds > 0 ? 1.08 : 0.92;
+        const key = ++slow;
+        after(Math.abs(seconds) / 0.08 * 1000, () => { if (key === slow) { freeze(); rate = 1; } });
+      },
       cue(to, running) {
         control('cue');
         freeze();
@@ -267,7 +273,7 @@ async function brief(seed) {
   const action = pick(['play', 'pause', 'seek']), to = Math.floor(r(400));
   (r() < 0.7 ? q : p).user(action, to);
   if (!during) { await w.advance(r(1500)); p.unknown(50 + r(2500)); }
-  await w.advance(8000);
+  await w.advance(15000);
   try {
     assert.deepEqual(w.violations, []);
     w.converged(action !== 'pause');

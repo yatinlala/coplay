@@ -32,6 +32,8 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
     let since = 0;
     let listener;
     let cancelSeek;
+    let rate = 1;
+    let cancelRate;
     function update(changes) {
       position = player.read().position;
       since = now;
@@ -42,10 +44,10 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
     }
     const player = {
       contentId, playing, ready: true, phase: 'content', seekDelay: 100,
-      blocked: false, starts: [], seeks: [], pauses: [],
+      blocked: false, starts: [], seeks: [], pauses: [], adjusts: [],
       read() {
         const {contentId, phase, ready, playing} = player;
-        const elapsed = playing && ready && phase === 'content' ? (now - since) / 1000 : 0;
+        const elapsed = playing && ready && phase === 'content' ? rate * (now - since) / 1000 : 0;
         return {contentId, phase, ready, playing, position: position + elapsed};
       },
       onIntent(fn) { listener = fn; return () => { listener = undefined; }; },
@@ -56,6 +58,14 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         update({playing: true});
       },
       pause() { assertContent(); player.pauses.push(now); update({playing: false}); },
+      adjust(seconds) {
+        assertContent();
+        player.adjusts.push(seconds);
+        cancelRate?.();
+        update({});
+        rate = seconds > 0 ? 1.08 : 0.92;
+        cancelRate = after(Math.abs(seconds) / 0.08 * 1000, () => { update({}); rate = 1; });
+      },
       cue(to, running) {
         // An unwatched break between here and there plays first, then lands.
         const from = player.read().position;

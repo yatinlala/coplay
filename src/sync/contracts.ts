@@ -18,6 +18,9 @@ export interface Player {
   onIntent(listener: (intent: Intent) => void): () => void;
   pause(): void;
   seek(position: number): void;
+  // Gain or lose this many seconds by briefly changing speed, for small errors.
+  // Replaces an unfinished adjustment; any pause, seek or ad cancels it.
+  adjust(seconds: number): void;
   // Seek and end up paused. If `running`, an ad in the way plays by itself.
   cue(position: number, running: boolean): void;
   play(): Promise<void>;

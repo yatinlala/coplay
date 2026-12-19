@@ -84,7 +84,7 @@ export async function wiring({ready = () => 200} = {}) {
     const self = {name, video: {position: 20, since: 0, playing: false, phase: 'content', seeking: false}, open: 0, limit: Infinity, controlled: 0};
     const v = self.video;
     const read = () => ({contentId: self.content ?? '/movie', phase: v.phase, playing: v.playing, ready: !v.seeking,
-      position: v.position + (v.playing && !v.seeking && v.phase === 'content' ? (now - v.since) / 1000 : 0)});
+      position: v.position + (v.playing && !v.seeking && v.phase === 'content' ? (v.rate ?? 1) * (now - v.since) / 1000 : 0)});
     const freeze = () => { v.position = read().position; v.since = now; };
     let listener;
     self.read = read;
@@ -94,6 +94,7 @@ export async function wiring({ready = () => 200} = {}) {
       const go = to => { self.controlled++; if (to > self.limit) throw new Error('Invalid Peacock content position'); freeze(); v.position = to; v.seeking = true; timer(() => { freeze(); v.seeking = false; }, 100); };
       const pause = () => { self.controlled++; freeze(); v.playing = false; };
       return {read, onIntent: fn => { listener = fn; return () => { listener = undefined; }; }, pause, seek: go,
+        adjust: s => { self.controlled++; freeze(); v.rate = s > 0 ? 1.08 : 0.92; const key = v.key = {}; timer(() => { if (v.key === key) { freeze(); v.rate = 1; } }, Math.abs(s) / 0.08 * 1000); },
         cue: to => { pause(); go(to); }, play: async () => { self.controlled++; freeze(); v.playing = true; }, close: () => { self.open--; }};
     };
     self.user = (action, position) => { freeze(); if (action !== 'seek') v.playing = action === 'play'; else v.position = position; listener?.({action, position}); };

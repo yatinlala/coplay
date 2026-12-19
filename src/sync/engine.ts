@@ -5,6 +5,8 @@ import { Timing } from './timing.ts';
 const tolerance = 0.15;
 // Stricter while paused: an error near the tolerance would be corrected mid-play.
 const aligned = 0.05;
+// Smallest drift worth correcting while playing, besides network jitter.
+const noise = 0.06;
 const timeout = 12000;
 const adTimeout = 600000;
 // Both players usually reach the same break a moment apart. Let the later one
@@ -194,13 +196,21 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     const age = clock.now() + timing.offset - snapshot.at;
     const expected = snapshot.position + (snapshot.playing ? Math.max(0, age) / 1000 : 0);
     const delta = expected - state.position;
-    if (Math.abs(delta) <= tolerance) {
+    // A seek costs about as much time as it gains. Small errors are better
+    // closed by speed, once two snapshots agree that they are real.
+    const allowed = mode === 'playing' ? noise + timing.jitter / 1000 : tolerance;
+    if (Math.abs(delta) <= allowed) {
       drift = 0;
       corrected = false;
       return;
     }
     if (Math.abs(delta) <= 0.5 && drift * delta <= 0) {
       drift = delta;
+      return;
+    }
+    if (Math.abs(delta) <= 0.5 && mode === 'playing') {
+      corrected = false;
+      if (state.playing) player.adjust(delta);
       return;
     }
     // A slow local seek can itself introduce drift. Don't chase a moving target.

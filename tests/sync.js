@@ -88,24 +88,27 @@ test('seek waits for the slower player before restarting', async () => {
   aligned(p, true);
 });
 
-test('correct sustained drift, not isolated noise, and recover from buffering', async () => {
+test('close small drift by speed, large drift by seeking, and recover from buffering', async () => {
   const p = party({playing: true});
   await p.advance(1200);
-  p.guest.drift(0.21);
-  await p.advance(1500);
-  assert.equal(p.guest.seeks.length, 0);
-  await p.advance(2000);
-  assert.equal(p.guest.seeks.length, 1);
+  for (const error of [0.21, -0.3, 0.9, 0.1]) {
+    p.guest.drift(error);
+    await p.advance(20000);
+    assert.ok(p.drift() < 0.07, `${error}: ${p.drift()}`);
+  }
+  assert.equal(p.guest.seeks.length, 1); // only for 0.9 s;
+  assert.equal(p.host.starts.length, 1);
   p.guest.buffer(3000);
   await p.advance(6000);
   aligned(p, true);
   p.host.buffer(3000);
-  await p.advance(6000);
+  await p.advance(15000);
   aligned(p, true);
-  const seeks = p.guest.seeks.length;
+  const { length } = p.guest.seeks, { length: adjusts } = p.guest.adjusts;
   await p.advance(60000);
   aligned(p, true);
-  assert.equal(p.guest.seeks.length, seeks);
+  assert.equal(p.guest.seeks.length, length);
+  assert.equal(p.guest.adjusts.length, adjusts);
 });
 
 test('seek timeout, play rejection, content mismatch and disconnect stop both sides', async () => {

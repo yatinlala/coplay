@@ -3,6 +3,7 @@ import { peacock } from './peacock.ts';
 import { seekPeacock } from './peacock-seek.ts';
 
 const settle = 8000;
+const speedup = 0.08;
 
 // The same episode opens as /vod/_/<id> or /vod/GMO_.../<id>, depending on the
 // link that was followed. Only the final ID identifies it.
@@ -44,13 +45,22 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     return Math.max(0, offset === undefined ? last : video.currentTime - offset);
   }
 
+  let restore: ReturnType<typeof setTimeout> | undefined;
+  function normalSpeed() {
+    clearTimeout(restore);
+    if (restore !== undefined) video.playbackRate = 1;
+    restore = undefined;
+  }
+
   function setPlaying(next: boolean) {
+    normalSpeed();
     playing = next;
     if (!next) video.pause();
   }
 
   // `settle`: how long to wait without a countdown before believing it's content.
   function enterAd(entry?: number, settle = 300) {
+    normalSpeed();
     last = entry ?? position();
     offset = goal = undefined;
     ad = {entry: last, moved: false, user: false, tries: 0, settle};
@@ -76,6 +86,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // Seek to a known second to learn the offset, then return to where we were.
   // Stay clear of a break just passed: landing on its edge replays it silently.
   function measure(near: number) {
+    normalSpeed();
     const max = Number(slider()!.max);
     const target = Math.floor(near) + 3 < max ? Math.floor(near) + 3 : Math.max(0, Math.floor(max) - 2);
     goal = {position: target, coarse: true, back: video.currentTime};
@@ -112,11 +123,13 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function coarse(target: number, pause?: boolean) {
+    normalSpeed();
     goal = {position: target, coarse: true, pause};
     seekPeacock(Math.floor(target));
   }
 
   function fine(target: number) {
+    normalSpeed();
     goal = {position: target, coarse: false};
     video.currentTime = target + offset!;
   }
@@ -147,6 +160,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       return;
     }
     goal = undefined;
+    normalSpeed();
     // Peacock jumps over a break that was already watched. Not a user's seek,
     // and the scrubber lags behind by about a second.
     if (!ad && offset !== undefined && video.currentTime - before > 5
@@ -211,6 +225,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   const timer = setInterval(check, 50);
   function close() {
     listener = undefined;
+    normalSpeed();
     clearInterval(timer);
     for (const [target, type, handler] of bindings) target.removeEventListener(type, handler, true);
   }
@@ -245,6 +260,12 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     seek(target) {
       if (near(target)) fine(target);
       else coarse(target);
+    },
+    adjust(seconds) {
+      if (ad || goal || video.paused) return;
+      video.playbackRate = seconds > 0 ? 1 + speedup : 1 - speedup;
+      clearTimeout(restore);
+      restore = setTimeout(normalSpeed, Math.abs(seconds) / speedup * 1000);
     },
     cue(target, running) {
       if (near(target) || !running) {
