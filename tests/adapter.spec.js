@@ -1,0 +1,367 @@
+import { test as base, expect } from '@playwright/test';
+import { build } from 'vite';
+import { installSim } from './peacock-sim.js';
+
+let code;
+const test = base.extend({
+  page: async ({playwright}, use) => {
+    const browser = await playwright.chromium.launch({executablePath: process.env.CHROMIUM});
+    const page = await browser.newPage();
+    page.on('pageerror', e => errors.push(e.message));
+    errors.length = 0;
+    await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<body></body>'}));
+    await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
+    await page.evaluate(installSim);
+    await page.addScriptTag({content: code});
+    await use(page);
+    await browser.close();
+    expect(errors).toEqual([]);
+  },
+});
+const errors = [];
+test.beforeAll(async () => {
+  const [{output}] = await build({logLevel: 'error', configFile: false, publicDir: false, build: {
+    write: false, minify: false, lib: {entry: process.env.ADAPTER ?? 'src/adapters/peacock-player.ts', formats: ['iife'], name: 'finger'}}});
+  const parts = output[0].code.split('.isTrusted');
+  if (parts.length < 2) throw new Error('Cannot fake trusted events');
+  // Virtual time needs synchronous user gestures, so the fixture marks them.
+  code = parts.map((p, i) => i < parts.length - 1 ? p.replace(/(\w+)$/, '($1.fake||$1.isTrusted)') : p).join('') + ';if (typeof finger === "function") finger = {peacockPlayer: finger}; window.finger = finger;';
+});
+function clean(r, {at, within = .3, phase = 'content'} = {}) {
+  expect(r.error).toBeUndefined();
+  expect.soft(r.bad).toEqual([]);
+  expect.soft(r.violations).toEqual([]);
+  expect.soft(r.state.phase).toBe(phase);
+  expect.soft(r.silent).toBe(false);
+  if (at !== undefined) expect.soft(Math.abs(r.real - at), `at ${r.real}, wanted ${at}`).toBeLessThan(within);
+}
+const lengths = [15, 30.03, 60.06, 90.1];
+
+test('calibration: positions, wrong and paused sliders, near 0 and the end', async ({page}) => {
+  for (const [at, more] of [[0], [.4], [1.7], [100.37], [597.2], [598.6], [100.5, {startWrong: 17}], [100.5, {startWrong: 21}], [5.5, {startWrong: 17, playing: true}],
+    [100.37, {lag: 25}]]) {
+    const r = await page.evaluate(async ([at, more]) => { const b = await begin({at, ...more}); await b.content(); return b.end({}); }, [at, more]);
+    clean(r, {at, within: more?.playing ? 1 : .1});
+    expect.soft(r.intents).toEqual([]);
+  }
+});
+
+for (const length of lengths) test(`calibration around a watched ${length} s break`, async ({page}) => {
+  for (const at of [97.2, 98.5, 99.4, 99.9, 101.3, 103, 112]) for (const startWrong of [0, 17]) {
+    const r = await page.evaluate(async a => { const b = await begin({at: a.at, startWrong: a.startWrong, breaks: [{at: 100, length: a.length, watched: true}]});
+      b.sim.breaks; return b.end(); }, {at, length, startWrong});
+    await test.step(`at ${at} wrong ${startWrong}`, () => clean(r, {at}));
+  }
+});
+
+test('calibration right after an ad, while the slider still shows 0', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    createSim; const sim = createSim({at: 99, playing: true, zero: 900, breaks: [{at: 100, length: 30}]});
+    for (let i = 0; i < 4000 && !(sim.breaks[0].watched && sim.slider().isConnected); i++) await advance(10);
+    let player, error; finger.peacockPlayer().then(p => { player = p; }, e => { error = e.message; });
+    for (let i = 0; i < 1000 && !player && !error; i++) await advance(10);
+    return {error, position: player?.read().position, real: sim.content(), violations: sim.violations};
+  });
+  expect(r.error).toBeUndefined();
+  expect(Math.abs(r.position - r.real)).toBeLessThan(.15);
+  expect(r.real).toBeGreaterThan(100); expect(r.real).toBeLessThan(104);
+});
+
+test('ad beginning during calibration fails visibly without touching the ad', async ({page}) => {
+  for (const lag of [0, 25]) for (const at of [97.5, 99.8, 99.98]) {
+    const r = await page.evaluate(async ([at, lag]) => { const b = await begin({at, lag, playing: true, breaks: [{at: 100}]}); const left = b.sim.log.length;
+      await advance(90000); return {error: b.error, violations: b.sim.violations, later: b.sim.log.length - left}; }, [at, lag]);
+    expect.soft(r.error).toMatch(/ad/); expect.soft(r.violations).toEqual([]); expect.soft(r.later).toBe(0);
+  }
+});
+
+test('commanded seeks and cues are exact and never intents', async ({page}) => {
+  for (const lag of [0, 25]) for (const playing of [false, true]) {
+    const r = await page.evaluate(async ([lag, playing]) => {
+      const b = await begin({at: 50, lag, playing, breaks: [{at: 100, watched: true}]}), out = [];
+      for (const to of [53.4, 54.1, 120.6, 121.2, 20.9, 0, .4, 599.2, 599.4]) {
+        b.player.cue(to, false); await advance(5); await b.content(); out.push(b.sim.content() - to);
+      }
+      return b.end({out});
+    }, [lag, playing]);
+    expect.soft(r.intents).toEqual([]); expect.soft(r.bad).toEqual([]); expect.soft(r.paused).toBe(true);
+    for (const e of r.out) expect.soft(Math.abs(e), `lag ${lag} playing ${playing} ${r.out}`).toBeLessThan(.07);
+  }
+});
+
+test('commands superseded by commands', async ({page}) => {
+  for (const lag of [0]) for (const gap of [0, 3, 30, 152, 160, 200]) {
+    const r = await page.evaluate(async ([lag, gap]) => {
+      const b = await begin({at: 50, lag, breaks: [{at: 100, watched: true}]}), out = [];
+      for (const [x, y] of [[120.6, 121.2], [20.5, 130.5], [130.5, 30.5], [30.9, 31.5], [32.5, 33.1], [140.7, 140.0]]) {
+        b.player.seek(x); await advance(gap); b.player.seek(y); await advance(40); await b.content(); await b.run(500); out.push(b.sim.content() - y);
+      }
+      return b.end({out});
+    }, [lag, gap]);
+    await test.step(`lag ${lag} gap ${gap}`, () => {
+      expect.soft(r.intents).toEqual([]); expect.soft(r.bad).toEqual([]);
+      for (const e of r.out) expect.soft(Math.abs(e), String(r.out)).toBeLessThan(.07);
+    });
+  }
+});
+
+test('a seek in flight reports its destination', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 50, breaks: [{at: 100, watched: true}]}), seen = [];
+    b.player.seek(120.6);
+    for (let i = 0; i < 60; i++) { seen.push(b.player.read().position); await advance(5); }
+    return seen;
+  });
+  for (const p of r) expect(Math.abs(p - 120.6)).toBeLessThan(.1);
+});
+
+test('user seek superseding a command is reported at the right place', async ({page}) => {
+  for (const kind of ['pick', 'jump']) for (const first of [120.6, 50.5]) for (const gap of [1, 30, 100, 152, 158, 200, 290]) for (const to of [30, 160, 121, 122]) {
+    if (kind === 'jump' && to !== 30) continue;
+    const r = await page.evaluate(async ([kind, first, gap, to]) => {
+      const b = await begin({at: 50, breaks: [{at: 100, watched: true}]});
+      b.player.seek(first); await advance(gap);
+      if (kind === 'pick') b.sim.user.pick(to); else b.sim.user.jump(-10);
+      await advance(5); await b.content(); await b.run(500); return b.end();
+    }, [kind, first, gap, to]);
+    await test.step(`${kind} ${first} -> ${to} after ${gap} ms`, () => {
+      expect.soft(r.bad).toEqual([]);
+      expect.soft(r.intents.length).toBeGreaterThan(0);
+      if (r.intents.length) expect.soft(Math.abs(r.intents.at(-1).position - r.real)).toBeLessThan(.1);
+      if (kind === 'pick') expect.soft(Math.abs(r.real - to)).toBeLessThan(.1);
+    });
+  }
+});
+
+test('user controls in content', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 50.3, breaks: [{at: 100, watched: true}]});
+    b.sim.user.play(); await b.run(1000); b.sim.user.pause(); await b.run(1000);
+    b.sim.user.jump(10); await b.run(1000); b.sim.user.jump(-10); await b.run(1000);
+    b.sim.user.pick(130); await b.run(1000); b.sim.user.pick(0); await b.run(1000); b.sim.rerender(); b.sim.user.pick(5); await b.run(1000);
+    return b.end();
+  });
+  clean(r, {at: 5});
+  expect(r.intents.map(i => i.action)).toEqual(['play', 'pause', 'seek', 'seek', 'seek', 'seek', 'seek']);
+});
+
+for (const length of lengths) test(`playing into an unwatched ${length} s break, then over it again`, async ({page}) => {
+  for (const [wrong, zero, ads] of [[0, 100, 1], [17, 100, 1], [17, 1000, 1], [17, 400, 3]]) {
+    const r = await page.evaluate(async ([length, wrong, zero, ads]) => {
+      const b = await begin({at: 94, playing: true, wrong, zero, flickerSlider: true, flicker: 250, breaks: [{at: 100, length, ads}]});
+      const ad = await b.ad(); const p = b.player.read().position; await b.content(); const after = b.sim.content();
+      const quiet = b.intents.length; await b.run(22000);
+      b.sim.user.pick(96); const again = await b.ad(8000); await b.content(); const skipped = b.sim.content(); await b.run(3000);
+      return b.end({ad, p, after, quiet, again, skipped});
+    }, [length, wrong, zero, ads]);
+    await test.step(`wrong ${wrong} zero ${zero} ads ${ads}`, () => {
+      clean(r);
+      expect.soft(r.quiet).toBe(0); expect.soft(r.intents).toEqual([{action: 'seek', position: 96}]);
+      expect.soft(r.after).toBeGreaterThan(100); expect.soft(r.after).toBeLessThan(104);
+      expect.soft(r.skipped).toBeGreaterThan(100); expect.soft(r.skipped).toBeLessThan(104);
+    });
+  }
+});
+
+test('seeking over an unwatched break, by the user, buttons or a command', async ({page}) => {
+  test.setTimeout(120000);
+  for (const kind of ['pick', 'jump', 'seek', 'cue']) for (const length of lengths) for (const lead of [0, 120, -800]) for (const [wrong, zero, landDelay] of [[0, 100, 60], [17, 900, 60], [17, 300, 300], [17, 900, 10]]) {
+    const r = await page.evaluate(async ([kind, length, lead, wrong, zero, landDelay]) => {
+      const b = await begin({at: 95.3, playing: kind !== 'cue', countdownLead: Math.max(0, lead), late: Math.max(0, -lead), wrong, zero, landDelay, breaks: [{at: 100, length}]});
+      if (kind === 'pick') b.sim.user.pick(130); else if (kind === 'jump') b.sim.user.jump(10); else b.player[kind](130.4, true);
+      await b.ad(); await b.content(); const landed = b.sim.content(); await b.run(2000);
+      return b.end({landed});
+    }, [kind, length, lead, wrong, zero, landDelay]);
+    await test.step(`${kind} ${length} lead ${lead} wrong ${wrong} zero ${zero} land ${landDelay}`, () => {
+      clean(r);
+      const to = kind === 'jump' ? 105 : 130;
+      expect.soft(r.landed - to, `landed ${r.landed}`).toBeGreaterThan(-.1); expect.soft(r.landed - to, `landed ${r.landed}`).toBeLessThan(3);
+      const user = kind === 'pick' || kind === 'jump';
+      expect.soft(r.intents.map(i => i.action)).toEqual(user ? ['seek'] : []);
+      if (user && r.intents.length) expect.soft(Math.abs(r.intents[0].position - to)).toBeLessThan(3);
+    });
+  }
+});
+
+test('paused crossing waits for the user, two breaks in one seek, paused slider ticking', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 95.3, breaks: [{at: 100, length: 30}, {at: 200, length: 30}]});
+    b.sim.user.pick(230); await b.run(5000); const still = b.sim.paused && b.sim.inAd();
+    b.sim.user.play(); await b.run(62000); await b.content(); const landed = b.sim.content();
+    return b.end({still, landed});
+  });
+  clean(r); expect(r.still).toBe(true); expect(r.landed).toBeGreaterThan(229.9); expect(r.landed).toBeLessThan(233);
+  expect(r.intents.map(i => i.action)).toEqual(['seek', 'play']);
+});
+
+test('user play and pause during an ad are reported, the pause holds afterwards', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 30}]});
+    await b.ad(); await b.run(3000); b.sim.user.pause(); await b.run(3000); b.sim.user.play(); await b.run(28000);
+    b.sim.user.pause(); const t = b.sim.inAd(); await b.run(6000); return b.end({t});
+  });
+  expect(r.t).toBe(false); clean(r); expect(r.paused).toBe(true);
+  expect(r.intents.map(i => i.action)).toEqual(['pause', 'play', 'pause']);
+});
+
+test('user seek just after an ad is never lost', async ({page}) => {
+  test.setTimeout(120000);
+  for (const kind of ['pick', 'jump']) for (const playing of [true, false]) for (const to of [0, 40, 99, 130]) for (const wait of [170, 250, 600, 750, 900, 1000, 1100, 1200, 1300, 1500]) {
+    if (kind === 'jump' && to !== 130) continue;
+    const r = await page.evaluate(async ([kind, playing, to, wait]) => {
+      const b = await begin({at: 94, playing: true, tick: false, breaks: [{at: 100, length: 30}]});
+      await b.ad(); for (let i = 0; i < 5000 && b.sim.inAd(); i++) await advance(10);
+      if (!playing) b.sim.user.pause();
+      await advance(wait); const before = b.sim.content();
+      if (kind === 'pick') b.sim.user.pick(to); else b.sim.user.jump(10);
+      await advance(5); const took = await b.content(15000); await b.run(500); return b.end({took, before});
+    }, [kind, playing, to, wait]);
+    await test.step(`${kind} ${to} ${wait} ms after, ${playing ? 'playing' : 'paused'}`, () => {
+      clean(r);
+      const want = kind === 'pick' ? to : Math.floor(r.before + 10);
+      expect.soft(r.real - want, `at ${r.real}`).toBeGreaterThan(-.1); expect.soft(r.real - want, `at ${r.real}`).toBeLessThan(3);
+      expect.soft(new Set(r.intents.filter(i => i.action === 'seek').map(i => i.position.toFixed(1))).size).toBe(1);
+    });
+  }
+});
+
+test('ad beginning during a coarse or fine seek is left alone', async ({page}) => {
+  for (const delta of [.4, -20, 20]) for (let lead = 0; lead < 400; lead += 7) {
+    const r = await page.evaluate(async ([delta, lead]) => {
+      const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 15}]}); await b.run(3000); await advance(27);
+      // A countdown shows up at any moment of the seek, as when an ad is inserted late.
+      b.player.seek(b.sim.content() + delta);
+      await advance(lead);
+      const s = b.sim.slider(), cd = document.querySelector('#cd');
+      if (b.sim.inAd()) return null;
+      s.remove(); cd.innerHTML = '<div data-testid="countdown">Ad</div>';
+      await b.run(3000); return b.end();
+    }, [delta, lead]);
+    if (r) await test.step(`delta ${delta} lead ${lead}`, () => { expect.soft(r.violations).toEqual([]); expect.soft(r.state.phase).toBe('ad'); });
+  }
+});
+
+test('video replaced or error screen: never reports an endless ad, never seeks the new player', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const out = [];
+    for (const mode of ['content', 'during', 'remove', 'screen']) {
+      const b = await begin({at: 94, playing: true, errorAfterAd: ['remove', 'screen'].includes(mode) && mode, breaks: [{at: mode === 'content' ? 300 : 100, length: 15}]});
+      if (mode !== 'content') await b.ad();
+      if (mode === 'content' || mode === 'during') b.sim.swap();
+      const n = b.sim.log.length;
+      await advance(45000);
+      out.push({mode, phase: b.player.read().phase, touched: b.sim.log.slice(n).map(l => l.what)});
+      b.player.close();
+    }
+    return out;
+  });
+  for (const x of r) expect.soft(x).toEqual({mode: x.mode, phase: 'unknown', touched: []});
+});
+
+test('stopping releases the player: no timer, listener or later seek', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 15}]});
+    const off = b.player.onIntent(() => {}); await b.ad();
+    off(); // As the engine does when it stops.
+    const n = b.sim.log.length; await advance(40000); return b.sim.log.slice(n).map(l => l.what);
+  });
+  expect(r).toEqual([]);
+});
+
+test('out of range and edge targets never throw or stick', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 50}), out = [];
+    for (const to of [600.4, 50, 601, 0]) { let e; try { b.player.cue(to, false); } catch (x) { e = x.message; } await advance(20); out.push([to, e, await b.content(9000)]); }
+    return out;
+  });
+  for (const [, e, t] of r) { expect.soft(e).toBeUndefined(); expect.soft(t).not.toBe('TIMEOUT'); }
+});
+
+test('playing to the end', async ({page}) => {
+  const r = await page.evaluate(async () => { const b = await begin({at: 596, playing: true}); await b.run(6000); return b.end(); });
+  expect(r.intents).toEqual([]); expect(r.bad).toEqual([]);
+});
+
+test('late countdown: over a watched and then an unwatched break', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 55, playing: true, late: 900, breaks: [{at: 90, length: 60.06, watched: true}, {at: 150, length: 30}]});
+    b.player.seek(164.5); await b.run(60000); return b.end();
+  });
+  clean(r); expect(r.intents).toEqual([]); expect(r.real).toBeGreaterThan(164);
+});
+
+test('a new seek right after or during another is not mistaken for an ad', async ({page}) => {
+  for (const wait of [30, 155]) {
+    const r = await page.evaluate(async wait => {
+      const b = await begin({at: 50, playing: true, breaks: [{at: 100, watched: true}]});
+      b.player.seek(120); await advance(wait); b.sim.user.pick(20); await advance(5); return b.end({took: await b.content()});
+    }, wait);
+    expect.soft(r.state.phase).toBe('content'); expect.soft(r.took).toBeLessThan(400); expect.soft(r.bad).toEqual([]);
+  }
+});
+
+// Random mixtures of user controls, commands, breaks and timings. Commands are
+// only given in content, as the engine does. Intents may never be missed,
+// invented, or refer to a place other than where the player then is.
+for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async ({page}) => {
+  test.setTimeout(300000);
+  const failures = [];
+  for (let seed = Number(process.env.SEED ?? shard); seed < Number(process.env.SEED ? +process.env.SEED + 1 : process.env.FUZZ ?? 400); seed += 4) {
+    const r = await page.evaluate(async seed => {
+      let x = seed * 7919 + 17; const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
+      const of = a => a[Math.floor(rnd() * a.length)];
+      const b = await begin({at: 30 + rnd() * 20, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), seekMs: of([70, 150, 380]), landDelay: of([5, 60]), late: of([0, 300, 900]),
+        breaks: [{at: 80 + Math.floor(rnd() * 20), length: of([15, 30.03, 60.06]), watched: rnd() < .5}, {at: 150, length: of([15, 30.03, 90.1]), watched: rnd() < .5}]});
+      const notes = [], problems = [];
+      if (b.error) return {problems: [b.error]};
+      // The start of a late ad can equal the target in raw time: undecidable.
+      const near = c => b.sim.breaks.some(k => c > k.at - 4 && c < k.at + 3 || [0, b.sim.breaks[0].length].some(o => Math.abs(k.raw - c - o) < 1.6));
+      for (let i = 0; i < 12; i++) {
+        const r = b.player.read(), n = b.intents.length, content = r.phase === 'content' && !b.sim.inAd();
+        const what = of(['play', 'pause', 'pick', 'jump', 'seek', 'cue', 'aplay', 'apause', 'nudge']);
+        let want; const was = b.sim.paused;
+        if (what === 'play' || what === 'pause') { b.sim.user[what](); if (was === (what === 'play')) want = what; }
+        else if (what === 'pick' && b.sim.slider().isConnected) { do want = Math.floor(rnd() * 250); while (near(want)); b.sim.user.pick(want); }
+        else if (what === 'jump' && content && !near(b.sim.content() + 10)) { want = 'jump'; b.sim.user.jump(10); }
+        else if (!content) ;
+        else if (what === 'aplay') void b.player.play();
+        else if (what === 'apause') b.player.pause();
+        else if (what === 'seek' || what === 'cue') { let to; do to = rnd() * 250; while (near(to)); b.player[what](to, rnd() < .5); }
+        else if (what === 'nudge' && !near(b.sim.content())) b.player.seek(Math.max(0, b.sim.content() + rnd() - .5));
+        notes.push([performance.now(), what, want, r.phase, b.sim.content().toFixed(2)]);
+        const crossing = b.sim.inAd();
+        await b.run(of([10, 60, 200, 1500, 6000]));
+        const got = b.intents.slice(n);
+        if (want === undefined && got.length && !b.intents.some(i => i.late)) { if (!notes.some(m => m[2] === 'jump')) problems.push('invented ' + JSON.stringify(got)); }
+        if (typeof want === 'number' && !got.some(i => i.action === 'seek' && Math.abs(i.position - want) < 1)) problems.push('missed pick ' + want);
+        if (want === 'jump' && !crossing && !got.some(i => i.action === 'seek') && !b.sim.inAd()) problems.push('missed jump');
+        if ((want === 'play' || want === 'pause') && !got.some(i => i.action === want)) problems.push('missed ' + want);
+      }
+      if (b.sim.inAd()) b.sim.user.play();
+      for (let i = 0; i < 3; i++) if (await b.until(r => r.phase === 'content' && r.ready && !b.sim.inAd(), 200000) === 'TIMEOUT') problems.push('never recovered');
+      await b.run(300);
+      problems.push(...b.bad, ...b.sim.violations);
+      return {problems, notes, bad: b.bad, log: b.sim.log, intents: b.intents};
+    }, seed);
+    if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(JSON.stringify(r));
+  }
+  expect(failures).toEqual([]);
+});
+
+test('tiny jumps made by the player itself are neither controls nor ads', async ({page}) => {
+  for (const playing of [true, false]) for (const by of [0.05, 0.1, 0.6, -0.2]) {
+    const r = await page.evaluate(async ([playing, by]) => {
+      const b = await begin({at: 50.4, playing, breaks: [{at: 100, watched: true}]});
+      const ads = [];
+      for (let i = 0; i < 4; i++) {
+        b.sim.stutter(by);
+        await b.run(700);
+        ads.push(b.player.read().phase);
+      }
+      return b.end({ads});
+    }, [playing, by]);
+    expect.soft(r.intents, `${playing} ${by}`).toEqual([]);
+    expect.soft(r.ads).toEqual(Array(4).fill('content'));
+    clean(r);
+  }
+});

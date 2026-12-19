@@ -15,7 +15,7 @@ function render(status: Status) {
     `UI clocks: ${clocks.join(' · ') || 'not found'}`,
     ...Object.entries(signals).map(([key, value]) => `${key}: ${value ? 'visible' : 'hidden'}`),
   ].join('\n');
-  for (const id of ['play', 'pause', 'seek']) button(id).disabled = !video;
+  for (const id of ['play', 'pause', 'seek']) button(id).disabled = !video || signals.countdown;
   button('record').disabled = false;
   button('record').textContent = recording ? 'Stop recording' : 'Start recording';
   button('export').disabled = !status.count;
