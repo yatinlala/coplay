@@ -14,7 +14,7 @@ const speedup = 0.08;
 
 // The same episode opens as /vod/_/<id> or /vod/GMO_.../<id>, depending on the
 // link that was followed. Only the final ID identifies it.
-function contentId() {
+export function contentId() {
   const id = location.pathname.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\/?$)/i)?.[0];
   return id?.toLowerCase() ?? location.pathname;
 }

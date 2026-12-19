@@ -1,5 +1,5 @@
 import { Peer } from './transport/peer';
-import { peacockPlayer, peacockReady, trace } from './adapters/peacock-player';
+import { contentId, peacockPlayer, peacockReady, trace } from './adapters/peacock-player';
 import { synchronize } from './sync/engine';
 import type { Clock } from './sync/contracts';
 import { decode } from './transport/bundle';
@@ -17,6 +17,7 @@ let peer: Peer | undefined;
 let engine: ReturnType<typeof synchronize> | undefined;
 let starting = false;
 let syncError = '';
+let stoppedAt: string | undefined; // the episode, while its video is there
 
 const clock: Clock = {
   now: () => performance.now(),
@@ -59,6 +60,26 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
   }
 }
 
+function resync() {
+  engine?.close();
+  peer!.requestSync();
+  peer!.onsync?.();
+}
+
+// When the network fails, Peacock shows an error page and later returns with a
+// new player. Also start again once someone opened another episode.
+setInterval(() => {
+  if (peer?.status().phase !== 'connected' || starting || (engine && engine.status().mode !== 'stopped')) {
+    stoppedAt = undefined;
+    return;
+  }
+  const now = peacockReady() ? contentId() : '';
+  stoppedAt ??= now;
+  if (now === stoppedAt) return;
+  stoppedAt = now;
+  if (now) resync();
+}, 1000);
+
 function pairStatus() {
   const sync = engine?.status();
   return {
@@ -95,9 +116,7 @@ async function pairing(request: PairAction) {
       break;
     case 'sync':
       if (peer?.status().phase !== 'connected') throw new Error('Not connected');
-      engine?.close();
-      peer.requestSync();
-      peer.onsync?.();
+      resync();
       break;
     default: throw new Error('Unknown pairing request');
   }

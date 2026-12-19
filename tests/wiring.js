@@ -8,7 +8,7 @@ import { generator } from './fuzz.js';
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier.endsWith('/peacock-player')) {
-      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a); export const peacockReady = () => true; export const trace = []'), shortCircuit: true};
+      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a); export const peacockReady = () => globalThis.fakeReady(); export const contentId = () => globalThis.fakeContent(); export const trace = []'), shortCircuit: true};
     }
     if (specifier.startsWith('.') && context.parentURL?.includes('/src/') && !/\.ts$/.test(specifier)) specifier += '.ts';
     return next(specifier, context);
@@ -113,6 +113,8 @@ export async function wiring({ready = () => 200} = {}) {
   const makers = new Map([[host, host.make], [guest, guest.make]]);
   for (const s of [host, guest]) s.make = () => makers.get(pick())();
   globalThis.fakePlayer = host.make;
+  globalThis.fakeReady = () => !pick().away;
+  globalThis.fakeContent = () => pick().content ?? '/movie';
   const offer = async (s, request, phase) => {
     await s.send(request);
     for (let i = 0; i < 1000; i++) { const st = await s.status(); if (st.phase === phase) return st.code; await new Promise(r => real.setTimeout(r, 1)); }
@@ -226,5 +228,30 @@ test('random resyncs always end synchronized or restartable', async () => {
     await w.advance(20000);
     assert.match(await w.modes(), synced, `seed ${seed}`);
     assert.ok(Math.abs(w.host.read().position - w.guest.read().position) < 0.25, `seed ${seed}`);
+  }
+});
+
+test('starts again by itself when a video returns or both open the next episode', async () => {
+  for (const name of ['host', 'guest']) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.guest.user('play');
+    await w.advance(3000);
+    const self = w[name], other = w[name === 'host' ? 'guest' : 'host'];
+    self.away = true;
+    self.content = '/watch/error';
+    await w.advance(8000);
+    assert.match(await w.modes(), /^stopped\/stopped/);
+    self.content = undefined;
+    self.away = false;
+    await w.advance(6000);
+    assert.match(await w.modes(), /^playing\/playing/);
+    self.content = '/next';
+    await w.advance(10000);
+    assert.match(await w.modes(), /^stopped\/stopped/);
+    other.content = '/next';
+    await w.advance(8000);
+    assert.match(await w.modes(), /^playing\/playing/);
+    assert.deepEqual(w.errors(), []);
   }
 });
