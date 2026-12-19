@@ -25,7 +25,7 @@ test.beforeAll(async () => {
   const parts = output[0].code.split('.isTrusted');
   if (parts.length < 2) throw new Error('Cannot fake trusted events');
   // Virtual time needs synchronous user gestures, so the fixture marks them.
-  code = parts.map((p, i) => i < parts.length - 1 ? p.replace(/(\w+)$/, '($1.fake||$1.isTrusted)') : p).join('') + ';if (typeof finger === "function") finger = {peacockPlayer: finger}; window.finger = finger;';
+  code = parts.map((p, i) => i < parts.length - 1 ? p.replace(/(\w+)$/, '($1.fake||$1.isTrusted)') : p).join('') + ';if (typeof finger === "function") finger = {peacockPlayer: finger}; window.finger = finger; if (finger.trace) window.trace = finger.trace;';
 });
 function clean(r, {at, within = .3, phase = 'content'} = {}) {
   expect(r.error).toBeUndefined();
@@ -310,9 +310,10 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
     const r = await page.evaluate(async seed => {
       let x = seed * 7919 + 17; const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
       const of = a => a[Math.floor(rnd() * a.length)];
-      const b = await begin({at: 30 + rnd() * 20, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), seekMs: of([70, 150, 380]), landDelay: of([5, 60]), late: of([0, 300, 900]),
+      const b = await begin({at: 30 + rnd() * 20, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), seekMs: of([70, 150, 380]), landDelay: of([5, 60]), late: of([0, 300, 900]), uiLag: of([0, 20, 200]),
         breaks: [{at: 80 + Math.floor(rnd() * 20), length: of([15, 30.03, 60.06]), watched: rnd() < .5}, {at: 150, length: of([15, 30.03, 90.1]), watched: rnd() < .5}]});
       const notes = [], problems = [];
+      const trace = window.trace ?? []; trace.length = 0;
       if (b.error) return {problems: [b.error]};
       // The start of a late ad can equal the target in raw time: undecidable.
       const near = c => b.sim.breaks.some(k => c > k.at - 4 && c < k.at + 3 || [0, b.sim.breaks[0].length].some(o => Math.abs(k.raw - c - o) < 1.6));
@@ -328,9 +329,12 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
         else if (what === 'apause') b.player.pause();
         else if (what === 'seek' || what === 'cue') { let to; do to = rnd() * 250; while (near(to)); b.player[what](to, rnd() < .5); }
         else if (what === 'nudge' && !near(b.sim.content())) b.player.seek(Math.max(0, b.sim.content() + rnd() - .5));
+        trace.push(`-- ${what} ${want ?? ''} in ${r.phase}, really ${b.sim.content().toFixed(2)}${b.sim.inAd() ? ' ad' : ''}`);
         notes.push([performance.now(), what, want, r.phase, b.sim.content().toFixed(2)]);
         const crossing = b.sim.inAd();
         await b.run(of([10, 60, 200, 1500, 6000]));
+        // After a button press the position may take a moment to be certain.
+        if (want === 'jump' && !b.sim.inAd() && b.intents.length === n) await b.content(8000);
         const got = b.intents.slice(n);
         if (want === undefined && got.length && !b.intents.some(i => i.late)) { if (!notes.some(m => m[2] === 'jump')) problems.push('invented ' + JSON.stringify(got)); }
         if (typeof want === 'number' && !got.some(i => i.action === 'seek' && Math.abs(i.position - want) < 1)) problems.push('missed pick ' + want);
@@ -341,9 +345,9 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
       for (let i = 0; i < 3; i++) if (await b.until(r => r.phase === 'content' && r.ready && !b.sim.inAd(), 200000) === 'TIMEOUT') problems.push('never recovered');
       await b.run(300);
       problems.push(...b.bad, ...b.sim.violations);
-      return {problems, notes, bad: b.bad, log: b.sim.log, intents: b.intents};
+      return {problems, notes, trace, bad: b.bad, log: b.sim.log, intents: b.intents};
     }, seed);
-    if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(JSON.stringify(r));
+    if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(r.trace.join('\n'));
   }
   expect(failures).toEqual([]);
 });
@@ -382,5 +386,26 @@ test('an ad that loses its countdown is still an ad until content returns', asyn
     }, [seek, pause]);
     for (const phase of r.during) expect.soft(phase, `${seek} ${pause}`).toBe('ad');
     clean(r, {at: seek ? 150 : 100, within: 3});
+  }
+});
+
+test('a button pressed while our own seek is in flight never corrupts the position', async ({page}) => {
+  for (const playing of [false, true]) for (const uiLag of [20, 250]) for (const gap of [0, 1, 40, 155]) for (const by of [10, -10]) {
+    const r = await page.evaluate(async ([playing, uiLag, gap, by]) => {
+      const b = await begin({at: 50, playing, uiLag, breaks: [{at: 100, watched: true}]});
+      b.player.seek(160);
+      await advance(gap);
+      b.sim.user.jump(by);
+      const real = b.sim.content();
+      await b.run(3000);
+      await b.content();
+      return b.end({wanted: real});
+    }, [playing, uiLag, gap, by]);
+    await test.step(`${playing} lag ${uiLag} gap ${gap} by ${by}`, () => {
+      clean(r, {at: r.wanted, within: playing ? 4 : 0.2});
+      const last = r.intents.at(-1);
+      expect.soft(last?.action).toBe('seek');
+      expect.soft(Math.abs(last?.position - r.wanted), `${playing} lag ${uiLag} gap ${gap} by ${by}: ${JSON.stringify(r.intents)} real ${r.real}`).toBeLessThan(playing ? 4 : 0.2);
+    });
   }
 });

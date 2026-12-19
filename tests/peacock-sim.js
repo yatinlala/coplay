@@ -73,7 +73,7 @@ export function installSim() {
         if (o.lag) setTimeout(() => go(c), o.lag); else go(c); });
       document.querySelector('#bar').append(s);
     }
-    function go(c) {
+    function go(c, button) {
       if (gone) return;
       wrong = 0;
       if (ad) { ad = null; landing = undefined; } // Unrecorded: assume a seek before the countdown calls the ad off.
@@ -82,7 +82,12 @@ export function installSim() {
       if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: now}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }
       else if (b) { landing = c; enter(b); setTimeout(() => move(b.raw + .01), o.countdownLead); }
-      else { if (s?.isConnected) s.value = c; move(raw(c)); }
+      else {
+        // Seen live: the buttons move the video before the scrubber follows.
+        const follow = () => { if (s?.isConnected) s.value = c; };
+        if (o.uiLag && button) setTimeout(follow, o.uiLag); else follow();
+        move(raw(c));
+      }
     }
     function enter(b) {
       ad = {b, n: 0, since: now};
@@ -147,7 +152,7 @@ export function installSim() {
         jump: d => as('user', () => { // Keyboard or +/-10 s button: no slider event, then an exact slider value.
           document.body.dispatchEvent(trusted('keydown'));
           const exact = Math.min(o.max - 1, Math.max(0, Math.floor(content(t) + d)));
-          if (o.lag) setTimeout(() => go(exact), o.lag); else go(exact); }),
+          if (o.lag) setTimeout(() => go(exact, true), o.lag); else go(exact, true); }),
       },
     };
   };

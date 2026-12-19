@@ -1,5 +1,5 @@
 import { Peer } from './transport/peer';
-import { peacockPlayer, peacockReady } from './adapters/peacock-player';
+import { peacockPlayer, peacockReady, trace } from './adapters/peacock-player';
 import { synchronize } from './sync/engine';
 import type { Clock } from './sync/contracts';
 import { decode } from './transport/bundle';
@@ -10,7 +10,7 @@ const probe = diagnostics(player);
 export type Status = ReturnType<typeof probe.status>;
 export type Action = 'status' | 'start' | 'stop' | 'export' | 'play' | 'pause' | 'seek';
 
-export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' }
+export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' | 'trace' }
   | { action: 'create' | 'join'; localOnly: boolean; text: string }
   | { action: 'accept'; text: string };
 let peer: Peer | undefined;
@@ -73,6 +73,7 @@ export type PairStatus = ReturnType<typeof pairStatus>;
 
 async function pairing(request: PairAction) {
   switch (request.action) {
+    case 'trace': return {...pairStatus(), trace};
     case 'inspect': break;
     case 'disconnect': peer?.close(); peer = undefined; break;
     case 'create':

@@ -2,6 +2,13 @@ import type { Intent, Player } from '../sync/contracts.ts';
 import { peacock } from './peacock.ts';
 import { seekPeacock } from './peacock-seek.ts';
 
+// What the adapter saw and did lately, for debugging. Times and positions only.
+export const trace: string[] = [];
+function note(what: string, ...numbers: (number | undefined)[]) {
+  trace.push([Date.now() / 1000, ...numbers].map(n => n?.toFixed(2)).join(' ') + ' ' + what);
+  if (trace.length > 2000) trace.splice(0, 500);
+}
+
 const settle = 8000;
 const speedup = 0.08;
 
@@ -28,7 +35,8 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   if (!found || ui() === undefined) throw new Error('Open a Peacock video first, outside of ads');
   const video = found;
   let offset: number | undefined;
-  let goal: { position: number; coarse: boolean; pause?: boolean; back?: number; tries?: number } | undefined;
+  let goal: { position: number; coarse: boolean; pause?: boolean; back?: number; tries?: number; at?: number;
+    unsure?: { since: number; wait: number; from?: number }; user?: { from?: number } } | undefined;
   let playing = !video.paused;
   // From the first sign of an ad until the offset is measured again.
   // `landing`: Peacock itself still has to seek to the target. `user`: to an
@@ -40,6 +48,10 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   let before = video.currentTime; // raw time at the previous check or seek
   const offsets: number[] = [];
   let listener: ((intent: Intent) => void) | undefined;
+  const tell = (intent: Intent) => {
+    note('intent ' + intent.action, 'position' in intent ? intent.position : undefined);
+    listener?.(intent);
+  };
 
   function slider() {
     return document.querySelector<HTMLInputElement>('input[type="range"][data-testid="scrubber-bar"]');
@@ -75,6 +87,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
 
   // `settle`: how long to wait without a countdown before believing it's content.
   function enterAd(entry?: number, settle = 300) {
+    note('ad (entry, settle)', entry, settle);
     normalSpeed();
     last = entry ?? position();
     offset = goal = undefined;
@@ -97,6 +110,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function setOffset(next: number) {
+    note('offset', next);
     offset = next;
     if (!offsets.some(known => Math.abs(known - next) < 0.05)) offsets.push(next);
   }
@@ -104,12 +118,13 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // Seek to a known second to learn the offset, then return to where we were.
   // Stay clear of a break just passed: landing on its edge replays it silently.
   // But just before a break that lands behind it, so try both.
-  function measure(near: number, back = video.currentTime, tries = 0) {
+  function measure(near: number, back = video.currentTime, tries = 0, user?: { from?: number }) {
     normalSpeed();
     const max = Number(slider()!.max);
     const ahead = Math.floor(near) + (ad || tries % 4 === 0 || tries % 4 === 3 ? 3 : 0);
     const target = Math.max(0, ahead < max ? ahead : Math.floor(max) - 2);
-    goal = {position: target, coarse: true, back, tries};
+    note('measure (target, back)', target, back);
+    goal = {position: target, coarse: true, back, tries, user};
     seekPeacock(target);
   }
 
@@ -122,8 +137,10 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       if (!ad) {
         // The seek that ran into this ad may not have been announced yet.
         const commanded = goal && goal.back === undefined ? goal.position : undefined;
+        const unsure = goal?.unsure;
         enterAd(commanded);
         ad!.landing = commanded !== undefined;
+        if (unsure) report(unsure.from);
       }
       ad!.since = ad!.gone = ad!.stuck = undefined;
       ad!.seen = true;
@@ -133,6 +150,17 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     }
     const moving = video.paused || video.currentTime !== before;
     if (!video.seeking) before = video.currentTime;
+    if (goal?.unsure) {
+      const { unsure } = goal;
+      const shown = ui();
+      if (shown !== undefined) goal.position = shown;
+      if (video.seeking || shown === undefined) unsure.since = performance.now();
+      else if (performance.now() - unsure.since > unsure.wait) {
+        if (goal.pause) setPlaying(false);
+        measure(shown, video.currentTime, 0, {from: unsure.from});
+      }
+      return;
+    }
     if (!ad) return;
     const now = performance.now();
     // The countdown can vanish long before the ad ends. Only a stuck video without
@@ -154,26 +182,45 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function finish() {
-    goal = undefined;
-    if (!ad) return;
-    const { user } = ad;
-    ad = undefined;
-    if (user) listener?.({action: 'seek', position: position()});
+    const user = goal?.user ?? (ad?.user ? {} : undefined);
+    goal = ad = undefined;
+    if (user) report(user.from);
+  }
+
+  // Tell where the user went, unless it's where we were `from` a command anyway.
+  function report(from?: number) {
+    const at = ad ? ad.entry : position();
+    if (from === undefined || Math.abs(at - from) > 3) tell({action: 'seek', position: at});
+  }
+
+  // The buttons can move the video before the scrubber follows, which looks like
+  // an unknown offset. Measure once it's quiet; a countdown may still appear.
+  function doubt(shown: number, from?: number, pause?: boolean) {
+    const wait = video.paused ? 400 : Math.max(1500, suspect(shown));
+    offset ??= video.currentTime - shown;
+    goal = {position: shown, coarse: true, pause, at: performance.now(), unsure: {since: performance.now(), wait, from}};
+  }
+
+  function unfamiliar(shown: number) {
+    const next = video.currentTime - shown;
+    return performance.now() - pressed < 1500 && !offsets.some(known => Math.abs(known - next) < 1.5);
   }
 
   function coarse(target: number, pause?: boolean) {
     normalSpeed();
     const second = Math.min(Math.floor(target), Math.floor(Number(slider()!.max)));
     picked = undefined;
-    goal = {position: target, coarse: true, pause};
+    note('coarse', target);
+    goal = {position: target, coarse: true, pause, at: performance.now()};
     seekPeacock(second);
   }
 
-  function fine(target: number) {
+  function fine(target: number, user?: { from?: number }) {
     normalSpeed();
     const raw = Math.min(target + offset!, video.duration);
+    note('fine (target, raw)', target, raw);
     picked = undefined;
-    goal = {position: raw - offset!, coarse: false};
+    goal = {position: raw - offset!, coarse: false, user};
     video.currentTime = raw;
   }
 
@@ -182,6 +229,8 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function onSeeking() {
+    const was = goal ? (goal.unsure ? 'doubt' : goal.back !== undefined ? 'measure' : goal.coarse ? 'coarse' : 'fine') : ad ? 'ad' : '-';
+    note(`seeking, was ${was} (raw, slider, offset, before, goal)`, video.currentTime, ui(), offset, before, goal?.position);
     handleSeek();
     before = video.currentTime;
   }
@@ -197,7 +246,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       else if (ad.landing) return;
       picked = undefined;
       ad!.landing = true;
-      if (chosen !== undefined) listener?.({action: 'seek', position: chosen});
+      if (chosen !== undefined) tell({action: 'seek', position: chosen});
       else if (commanded === undefined) ad!.user = true; // Target unknown until the ad ends.
       return;
     }
@@ -206,8 +255,15 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       if (ad) ad.landing = false;
       return;
     }
+    if (goal?.unsure && chosen === undefined) {
+      goal.unsure.since = now;
+      return;
+    }
     if (goal && !goal.coarse && chosen === undefined && Math.abs(video.currentTime - goal.position - offset!) < 0.5) return;
     if (goal?.coarse && chosen === undefined && Math.abs(shown - Math.floor(goal.position)) < 1.5) {
+      if (goal.back === undefined && pressed > goal.at! - 300 && unfamiliar(Math.floor(goal.position))) {
+        return doubt(shown, goal.position, goal.pause);
+      }
       const wait = goal.back === undefined ? suspect(Math.floor(goal.position)) : 0;
       if (wait) return enterAd(goal.position, wait);
       setOffset(video.currentTime - Math.floor(goal.position));
@@ -223,40 +279,44 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     // and the scrubber lags behind by about a second.
     if (!ad && chosen === undefined && offset !== undefined && video.currentTime - before > 5
         && Math.abs(shown - (before - offset)) < 3) {
+      if (now - pressed < 1500) return doubt(shown, before - offset);
       enterAd(before - offset);
       return;
     }
     if (ad) {
       // Peacock going to the target after the ad, unless the user just acted.
-      const acted = now - pressed < 1500 && pressed > ad.began && shown !== 0 && !(ad.seen && ad.landing);
+      const acted = now - pressed < 1500 && pressed >= ad.began && shown !== 0 && !(ad.seen && ad.landing);
       if (chosen === undefined && !acted) {
         ad.landing = false;
         ad.since = undefined;
         return;
       }
+      const from = ad.seen ? undefined : ad.entry;
       ad = offset = undefined;
+      if (chosen === undefined) return doubt(shown, from);
     }
+    if (chosen === undefined && offset !== undefined && unfamiliar(shown)) return doubt(shown);
     const wait = suspect(shown);
     if (wait) enterAd(shown, wait);
     // A nearby value is the same segment; the existing offset is as good.
     else if (offset === undefined || Math.abs(video.currentTime - shown - offset) >= 1.5) {
       setOffset(video.currentTime - shown);
     }
-    listener?.({action: 'seek', position: position()});
+    tell({action: 'seek', position: position()});
   }
 
   function onSeeked() {
     if (peacock.signals().countdown) return check();
-    if (!goal || video.seeking || offset === undefined) return;
-    const { coarse, position: target, back, tries = 0 } = goal;
+    if (!goal || goal.unsure || video.seeking || offset === undefined) return;
+    const { coarse, position: target, back, tries = 0, user } = goal;
     if (!coarse) return finish();
     const resume = back === undefined ? target : back - offset;
     // A break lies in between, or the scrubber was wrong. Measure closer by.
     if (back !== undefined && Math.abs(resume - target) > 5) {
       if (tries === 5) return finish();
-      if (ui() !== undefined) return measure(resume, back, tries + 1);
+      if (ui() !== undefined) return measure(resume, back, tries + 1, user);
     }
-    if (Math.abs(resume - content()) > 0.05) fine(resume);
+    if (Math.abs(resume - content()) > 0.05) fine(resume, user);
     else finish();
   }
 
@@ -265,12 +325,15 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   function onToggle() {
     if (video.paused === !playing || video.ended) return;
     playing = !video.paused;
-    listener?.({action: playing ? 'play' : 'pause'});
+    tell({action: playing ? 'play' : 'pause'});
   }
 
   function onPick(event: Event) {
     if (!event.isTrusted) return;
-    if (event.type !== 'input') pressed = performance.now();
+    if (event.type !== 'input') {
+      pressed = performance.now();
+      note(event.type, video.currentTime);
+    }
     const input = slider();
     if (input && event.target === input) {
       picked = {position: input.valueAsNumber, at: performance.now()};
