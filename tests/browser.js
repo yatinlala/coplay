@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
 const path = resolve('dist');
-const id = createHash('sha256').update(path).digest('hex').slice(0, 32)
+export const id = createHash('sha256').update(path).digest('hex').slice(0, 32)
   .replace(/./g, digit => String.fromCharCode(97 + parseInt(digit, 16)));
 
 export function profile(executablePath = process.env.CHROMIUM) {

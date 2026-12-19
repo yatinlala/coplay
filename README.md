@@ -5,7 +5,8 @@ See [HANDOFF.md](HANDOFF.md) for live test automation and project status.
 A direct, two-person watch party extension for Peacock. Each person streams from
 their own account. Either can play, pause or seek and both follow. When one gets
 an ad the other waits, and both continue together afterwards. Tested with two
-live Peacock windows on one machine; not yet across two networks or accounts.
+live Peacock windows on one machine and on two simulated home networks; not yet
+across two real ones.
 See [TODO.md](TODO.md).
 
 ## Watch together
@@ -19,20 +20,28 @@ Both people need the **same version** of Finger and their own Peacock login.
 3. One clicks **Create invitation**, then **Copy code**, and sends it privately.
    The other pastes it, clicks **Join** and sends the answer back. The first
    pastes the answer and clicks **Connect**. Leave **Local test only** unchecked.
-4. Use Peacock's own controls. The pairing window shows what's going on; closing
-   it doesn't end the party, but reloading or closing the Peacock tab does.
+4. Use Peacock's own controls. Finger shows a line over the video while it waits
+   for something. Closing the pairing window doesn't end the party, but reloading
+   or closing the Peacock tab does.
 
 Good to know:
 
-- Keep Peacock's tab visible, not minimized or behind another tab. Chrome slows
-  down hidden pages, which makes syncing unreliable.
+- If the connection drops, both keep playing and Finger reconnects by itself for
+  up to ten minutes. Controls used meanwhile apply once it's back. Moving to
+  another network, or a new address from the provider, needs new codes.
+- With Peacock's tab in the background syncing goes on, but resuming may start a
+  second or two late there before it catches up.
 - Finger never touches ads. If you seek past a break while paused, Peacock may
   wait at the ad, sometimes without showing it: press play.
 - If a video has to load, the other waits for up to a minute. After a longer
   outage or when you both go to the next episode, syncing starts again by itself.
   **Resync** does it by hand.
 - If Peacock shows "Something went wrong", press its **Dismiss** button. Syncing
-  starts again by itself. Reloading the tab works too, but means pairing again.
+  starts again by itself. If that leads to the episode list, open the episode
+  again. Reloading the tab works too, but means pairing again.
+- If something goes wrong, press **Save report** in the pairing window, on both
+  sides and before reloading Peacock. It holds times, positions and states, but
+  no codes, addresses or video names.
 - Codes expire after ten minutes. They contain connection credentials and
   possibly IP addresses, so only send them to the person you're watching with in
   a private chat. Finger checks that the other side has the codes, not who it is.
@@ -57,6 +66,13 @@ The browser tests need Chromium:
   Put newly observed Peacock behaviour into the simulator first, then fix it.
 - `tests/party.spec.js` and `pair.spec.js` run two packaged extensions with real
   WebRTC on a fake Peacock page with ads.
+
+- `tests/hidden.spec.js` hides one side's tab, without Playwright's overrides.
+  `HIDDEN=14` covers Chrome's stricter throttling after five minutes.
+- `npm run test:network` puts each browser in its own home network behind a NAT
+  router, with no root needed (Linux, `ip`, `nft`, `tc`): delay, loss, cut lines,
+  Wi-Fi going away, routers that allow no direct connection. `tests/network/lab.sh`
+  can run any command in there.
 
 The host orders commands from either person. Both players prepare at a shared
 position and start at a deadline on the host's clock. Every two seconds the guest

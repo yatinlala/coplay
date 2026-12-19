@@ -341,7 +341,9 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
         if (want === 'jump' && !crossing && !got.some(i => i.action === 'seek') && !b.sim.inAd()) problems.push('missed jump');
         if ((want === 'play' || want === 'pause') && !got.some(i => i.action === want)) problems.push('missed ' + want);
       }
-      if (b.sim.inAd()) b.sim.user.play();
+      // A seek made to measure can itself end up waiting at an ad.
+      await b.run(8000);
+      if (b.sim.inAd() && b.sim.paused) b.sim.user.play();
       for (let i = 0; i < 3; i++) if (await b.until(r => r.phase === 'content' && r.ready && !b.sim.inAd(), 200000) === 'TIMEOUT') problems.push('never recovered');
       await b.run(300);
       problems.push(...b.bad, ...b.sim.violations);
@@ -349,6 +351,7 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
     }, seed);
     if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(r.trace.join('\n'));
   }
+  if (failures.length) console.log('FAILED', JSON.stringify(failures));
   expect(failures).toEqual([]);
 });
 

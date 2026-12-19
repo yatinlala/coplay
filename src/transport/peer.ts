@@ -21,6 +21,7 @@ async function directPath(pc: RTCPeerConnection) {
 
 export class Peer {
   private pc: RTCPeerConnection;
+  private localOnly: boolean;
   private channel?: RTCDataChannel;
   private session: string = crypto.randomUUID();
   private secret = crypto.randomUUID();
@@ -47,15 +48,21 @@ export class Peer {
   onreturn?: () => void;
 
   constructor(localOnly: boolean) {
-    this.pc = new RTCPeerConnection({
-      iceServers: localOnly ? [] : [{urls: 'stun:stun.l.google.com:19302'}],
+    this.localOnly = localOnly;
+    this.pc = this.open();
+  }
+
+  private open() {
+    const pc = new RTCPeerConnection({
+      iceServers: this.localOnly ? [] : [{urls: 'stun:stun.l.google.com:19302'}],
     });
-    this.pc.onconnectionstatechange = () => {
-      note(`link ${this.pc.connectionState}`);
+    pc.onconnectionstatechange = () => {
+      note(`link ${pc.connectionState}`);
       // Once connected, failing only means an outage so far. See revive().
-      if (this.pc.connectionState === 'failed' && this.phase !== 'connected') this.close('No direct path. Check NAT or firewall.');
+      if (pc.connectionState === 'failed' && this.phase !== 'connected') this.close('No direct path. Check NAT or firewall.');
     };
-    this.pc.ondatachannel = event => this.attach(event.channel);
+    pc.ondatachannel = event => this.attach(event.channel);
+    return pc;
   }
 
   status() {
@@ -100,9 +107,9 @@ export class Peer {
     this.lost?.();
   }
 
-  async start(invite?: Bundle) {
+  async start(invite?: Bundle, tries = 0): Promise<void> {
     const role = invite ? 'answer' : 'offer';
-    this.timeout(15000, 'ICE address gathering timed out');
+    if (!tries) this.timeout(15000, 'ICE address gathering timed out');
     if (invite) {
       this.session = invite.session;
       this.remoteSecret = invite.secret;
@@ -122,7 +129,19 @@ export class Peer {
       if (pc.signalingState === 'closed') return;
     }
     const sdp = pc.localDescription?.sdp;
-    if (!sdp?.includes('a=candidate:')) throw new Error('No local ICE candidates');
+    if (!sdp?.includes('a=candidate:')) {
+      // A busy browser sometimes finds none at first.
+      if (tries === 10) throw new Error('Chrome found no network address. Check the connection and start over.');
+      note('no address yet');
+      if (this.channel) this.channel.onclose = this.channel.onerror = null;
+      this.channel = undefined;
+      pc.onconnectionstatechange = null;
+      pc.close();
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (this.phase === 'closed') return;
+      this.pc = this.open();
+      return this.start(invite, tries + 1);
+    }
     const code = await encode({session: this.session, secret: this.secret, created: Date.now(), version: chrome.runtime.getManifest().version, type: role, sdp});
     if (this.phase === 'closed') return;
     this.code = code;

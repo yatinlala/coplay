@@ -57,6 +57,10 @@ sharing. Test each behavior before checking it off.
         replays the ad silently. Only the last break of a long seek is played.
       - After ~10 s without network Peacock shows `/watch/error`, and comes back
         by itself with a new video element.
+      - Two windows of one browser and login get an error page every ~10 min,
+        paired or not; one window alone played 23 min without.
+      - Its "Something went wrong" page first pauses the video, without any click,
+        and Dismiss leads back to the video or to the episode list.
       - One episode has two URLs: `/vod/_/<id>` and `/vod/GMO_…/<id>`.
 
 ## 2. Prove direct connectivity
@@ -71,6 +75,13 @@ sharing. Test each behavior before checking it off.
       disconnect and re-pair required. Never silently relay.
 - [x] Test two Chromium profiles with host candidates, including invalid codes,
       wrong secret, re-pairing, closing the UI and explicit disconnect.
+- [x] Two simulated networks behind NAT (`npm run test:network`): connects through
+      both routers, survives cuts of 5 to 150 s, fails clearly with symmetric NAT.
+      - Chrome deletes a silent address pair after ~20 s and ignores the same
+        remote candidate added again. A slightly different one revives it.
+      - The answering side's channel can open before its SCTP transport may send;
+        sending then kills it. At 200 ms RTT and 5% loss 38 of 120 pairings failed,
+        none once it waits.
 - [ ] Test two real networks with STUN. Confirm clean failure if NAT prevents
       direct pairing.
 
@@ -119,6 +130,10 @@ sharing. Test each behavior before checking it off.
 
 ## 6. Harden and release
 
-- [ ] Navigation/teardown, bounded redacted diagnostics, malformed input,
+- [x] Status over the video, redacted report, version check, reconnecting.
+- About 1 in 4,400 random adapter sessions still fails: a button pressed within
+  milliseconds of our own seek, or a landing within a second or so of a break.
+- [ ] Navigation/teardown, malformed input,
       long sessions, CI from clean install, packaging and troubleshooting.
-- [ ] Later: QR pairing, reconnecting without new codes, second service.
+- [ ] Later: QR pairing, surviving a page reload (would need the connection to live
+      in an offscreen document), second service.

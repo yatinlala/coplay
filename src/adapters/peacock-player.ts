@@ -154,8 +154,9 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       goal = undefined;
       return;
     }
-    // The trial seek did nothing: this is an ad waiting for play.
-    if (goal?.user?.near !== undefined && !goal.tries && video.paused && !video.seeking && performance.now() - goal.at! > 1500) waiting();
+    // The trial seek did nothing, or ran into a break itself and the next one did
+    // nothing: this is an ad waiting for play.
+    if (goal?.user?.near !== undefined && video.paused && !video.seeking && performance.now() - goal.at! > 1500) waiting();
     const moving = video.paused || video.currentTime !== before;
     if (!video.seeking) before = video.currentTime;
     if (goal?.unsure) {
@@ -223,6 +224,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function unknown(next: number) {
+    if (next < -0.5) return true; // Ads only ever add raw time.
     if (offset !== undefined && next < offset - 1.5 && video.currentTime > before) return true;
     return !offsets.some(known => Math.abs(known - next) < 1.5);
   }
