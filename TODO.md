@@ -2,8 +2,7 @@
 
 Build a two-person, direct-only Chrome watch party. Both participants open the
 same VOD and stream their own copy. No backend, relay, remote code or media
-sharing. Test each behavior before checking it off. Live Peacock checks can
-wait for a supported device; phase 2 is independent of them.
+sharing. Test each behavior before checking it off.
 
 ## 1. Probe Peacock
 
@@ -44,11 +43,21 @@ wait for a supported device; phase 2 is independent of them.
 - [x] Installed extension, two live Peacock windows on one machine and account
       (`scripts/peacock-party.js`): play, pause and seek from either side, gap
       at most 79 ms in 11 readings. Scripted controls, no ads, local ICE only.
-- [ ] Repeat with real clicks on native controls, two accounts, two networks.
-- [ ] Check standalone buffering outside of seeks.
-- [ ] Verify raw time vs content position, element replacement, seek persistence,
-      countdown/spinner reliability and whether any internal API is needed.
-      Avoid React internals unless real evidence rules out standard APIs.
+- [x] Real mouse clicks on native controls from either window, playing, paused,
+      several at once and from both sides at once.
+- [ ] Two accounts, two networks.
+- [x] More live facts, each covered by `tests/peacock-sim.js` or `party.spec.js`:
+      - Seeking over an unwatched break while playing: raw time jumps to the ad,
+        the countdown follows up to ~0.9 s later, the scrubber is on the target.
+      - While paused the ad may wait without any countdown, ignoring all but play.
+      - The countdown can vanish with 30 s or more of the ad left.
+      - After an ad the scrubber reads 0, then can be ~17 s wrong until a seek.
+      - The ±10 s buttons can move the video before the scrubber follows.
+      - Watched breaks are skipped by a raw jump; landing on a break's edge
+        replays the ad silently. Only the last break of a long seek is played.
+      - After ~10 s without network Peacock shows `/watch/error`, and comes back
+        by itself with a new video element.
+      - One episode has two URLs: `/vod/_/<id>` and `/vod/GMO_…/<id>`.
 
 ## 2. Prove direct connectivity
 
@@ -81,33 +90,35 @@ wait for a supported device; phase 2 is independent of them.
       play, buffering, disconnect and no feedback loops. Aim for <150 ms
       simulated start skew and <250 ms steady drift on good connections.
 
-## 4. Playground
+## 4. Integrate the extension
 
-- [ ] Two timestamped real videos, simulated or real networking, latency and
-      buffering controls, independent ads, drift and revision log. Automate
-      normal and unequal-ad scenarios in Playwright.
-
-## 5. Integrate the extension
-
-- [ ] Register service adapters by URL. Keep selectors and service-specific
-      time mapping out of the engine. Guard against mismatched content.
+- [x] Keep selectors and Peacock's time mapping out of the engine. Refuse to
+      sync different videos.
+- [ ] Register service adapters by URL, once there is a second service.
 - [x] Content script runs the engine over the pairing channel. Two packaged
       profiles sync on a fake Peacock page with different ad offsets.
-- [ ] Tab content runtime owns connection and engine. Disposable popup and
+- [x] Tab content runtime owns connection and engine. Disposable popup and
       tab-bound pairing page show status, autoplay errors, resync and disconnect.
-- [ ] Test the packaged extension in two profiles and live Peacock on two networks.
+- [x] Wait for a stalled video instead of playing on. Start again by itself after
+      an outage and when both open the next episode.
+- [x] Packaged extension in two profiles and two live Peacock windows.
+- [ ] Live Peacock on two networks.
 
-## 6. Ads
+## 5. Ads
 
-- [ ] Validate detector using live traces; require stable content after ads.
-- [ ] CONTENT → AD HOLD → RESYNC. Never control ads. Hold content, remember
-      desired state and stable content anchor, wait for both ready, then resume
-      without retriggering breaks. Reject stale epochs; timeout visibly.
-- [ ] Test unequal, single-sided and consecutive ads, flicker, disconnect and
-      timeout. Verify a real break before claiming support.
+- [x] Detect ads by countdown and by where a seek lands; require measured content
+      afterwards. Never control ads.
+- [x] Hold the other player, remember play/pause and position, resume together.
+      Controls used during an ad apply after it.
+- [x] Live: shared, one-sided and unequal breaks, natural and by seeking, opening
+      ads, ad paused by the viewer.
+- Known limits: for up to a second after a seek, a target exactly one earlier
+  ad's length past a break looks like content. Landing within a second after a
+  watched break can replay its ad silently. Calibrating just before an unwatched
+  break can start it early.
 
-## 7. Harden and release
+## 6. Harden and release
 
 - [ ] Navigation/teardown, bounded redacted diagnostics, malformed input,
       long sessions, CI from clean install, packaging and troubleshooting.
-- [ ] Later: QR pairing, reconnection, episode changes, second service.
+- [ ] Later: QR pairing, reconnecting without new codes, second service.

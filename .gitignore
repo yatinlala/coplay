@@ -4,3 +4,9 @@ test-results/
 playwright-report/
 finger*.zip
 finger-trace*.json
+scripts/live/sock
+scripts/live/*.log
+scripts/live/*.json
+scripts/live/*.png
+scripts/live/*.txt
+__pycache__/
