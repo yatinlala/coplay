@@ -1,0 +1,77 @@
+import { test, expect } from '@playwright/test';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { profile, openPopup } from './browser';
+
+function change(code, fields) {
+  const data = JSON.parse(inflateSync(Buffer.from(code.slice(8), 'base64url')));
+  return 'FINGER1:' + deflateSync(JSON.stringify({...data, ...fields})).toString('base64url');
+}
+
+async function reject(ui, code, message) {
+  await ui.fill('#input', code);
+  await ui.click('#submit');
+  await expect(ui.locator('#error')).toContainText(message);
+}
+
+async function pairing(context) {
+  const page = context.pages()[0];
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<video></video>' }));
+  await page.goto('https://www.peacocktv.com/watch/test');
+  const popup = await openPopup(page);
+  const opened = context.waitForEvent('page');
+  await popup.click('#pair');
+  const pair = await opened;
+  await popup.close();
+  await pair.check('#local');
+  return pair;
+}
+
+test('direct pairing in two independent profiles survives closing the pairing UI', async ({}, info) => {
+  const a = await profile();
+  const b = await profile();
+  try {
+    const host = await pairing(a);
+    const guest = await pairing(b);
+    await host.click('#create');
+    await expect(host.locator('#status')).toHaveText('Invitation ready');
+    const offer = await host.inputValue('#code');
+    await host.click('#copy');
+    await expect(host.locator('#copy')).toHaveText('Copied');
+    await reject(guest, offer.slice(0, -10), 'incomplete');
+    await reject(guest, change(offer, {created: 0}), 'expired');
+    await reject(guest, change(offer, {sdp: 'x'.repeat(50000)}), 'incomplete');
+    await reject(guest, change(offer, {sdp: 'v=0\r\nm=application fake\r\na=candidate:1 typ relay'}), 'Invalid direct');
+    await guest.fill('#input', offer);
+    await guest.click('#submit');
+    await expect(guest.locator('#status')).toHaveText('Answer ready');
+    const answer = await guest.inputValue('#code');
+    await reject(host, offer, 'Expected an answer');
+    await reject(host, change(answer, {session: crypto.randomUUID()}), 'another invitation');
+    await host.fill('#input', answer);
+    await host.click('#submit');
+    for (const ui of [host, guest]) {
+      await expect(ui.locator('#status')).toHaveText('Direct P2P', {timeout: 12000});
+      await expect(ui.locator('#detail')).toHaveText(/host → host · RTT \d+ ms/);
+    }
+    await host.screenshot({path: info.outputPath('connected.png')});
+    const url = guest.url();
+    await guest.close();
+    const reopened = await b.newPage();
+    await reopened.goto(url);
+    await expect(reopened.locator('#status')).toHaveText('Direct P2P');
+    await reopened.click('#reset');
+    await expect(host.locator('#status')).toHaveText('Pair again', {timeout: 18000});
+    await host.click('#reset');
+    await host.click('#create');
+    await expect(host.locator('#status')).toHaveText('Invitation ready');
+    await reopened.fill('#input', change(await host.inputValue('#code'), {secret: crypto.randomUUID()}));
+    await reopened.click('#submit');
+    await expect(reopened.locator('#status')).toHaveText('Answer ready');
+    await host.fill('#input', await reopened.inputValue('#code'));
+    await host.click('#submit');
+    await expect(host.locator('#detail')).toContainText('Wrong session or pairing secret');
+    await expect(reopened.locator('#status')).toHaveText('Pair again');
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});

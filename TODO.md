@@ -1,160 +1,106 @@
-# Finger rewrite plan
+# Finger implementation plan
 
-Build a Chrome MV3 extension that synchronizes two Peacock players. The peers start on the same video. All playback messages must travel over a direct WebRTC data channel: there is no deployed signaling server, relay, PeerJS, or TURN fallback.
+Build a two-person, direct-only Chrome watch party. Both participants open the
+same VOD and stream their own copy. No backend, relay, remote code or media
+sharing. Test each behavior before checking it off. Live Peacock checks can
+wait for a supported device; phase 2 is independent of them.
 
-## Rules for implementation agents
+## 1. Probe Peacock
 
-- Read this whole file before working. Implement the first unchecked top-level step unless instructed otherwise.
-- Keep networking, synchronization policy, clocks, Peacock DOM access, and UI behind separate interfaces.
-- Add tests with each behavior. Do not mark a step complete until its acceptance checks pass.
-- Preserve direct-only operation: public STUN is allowed for address discovery; TURN and application relays are not.
-- Update this file as decisions are validated. Keep commits scoped to one top-level step.
+- [x] Build an unpacked MV3 diagnostics extension with TypeScript and Vite.
+- [x] Separate Peacock selectors from shared HTML video controls and telemetry.
+- [x] Record a bounded opt-in timeline, test controls, export locally.
+- [x] Exercise the built extension with Playwright and generated WebM media.
+- [x] Capture a live trace of seeks, seek-related waiting and an ad break.
+      One session: countdown visible ~76 s, same video and continuously
+      advancing time. Separate paused reading: raw 1022.14 / 3557.55 vs UI
+      932 / 3543 seconds. Do not assume a fixed offset or known pre-roll.
+- [x] Check UI clocks across a break and two subsequent seeks. Second trace:
+      UI total 59:03, raw duration 3542.539 s. At 14:11 raw was 851.108 s.
+      Countdown visible 45.009–106.002 s into recording; clocks absent for
+      all 244 countdown samples and two more samples (500 ms). Wait for
+      stable content evidence, not just countdown disappearance. After the
+      break, native seeks to 18:02 and 15:48 landed at raw 1142.060 and
+      1008.060 s (+60.060 s each). UI ticks are coarse; do not use them
+      directly for subsecond drift correction or infer offset from wall time.
+- [x] Seek across an already watched break in both directions, same session.
+      Native seeks: 13:29 → raw 809.000, 13:53 → 833.000, 15:55 → 1015.060.
+      No countdown or clock loss. Offset depends on target segment, not ads
+      watched since launch. During scrubbing UI time previews a target before
+      raw time changes; use completed seeks, not previews, for calibration.
+- [x] Live Windows Chrome console: `input[data-testid="scrubber-bar"]` is
+      a range in content seconds (max 3543). Dispatch bubbling mousedown,
+      set the native HTMLInputElement value, dispatch bubbling input, then
+      mouseup. Input alone did not seek. Targets 975, 810, 965 landed at
+      raw 1035.060, 810.000, 1025.060 respectively. No React bridge needed
+      for these tests; old pips-wrapper ancestor no longer exposed seek.
+- [x] Playwright isolated-world test of `src/adapters/peacock-seek.ts` on
+      Windows Chrome. At seeked, content 975/965 → raw 1035.060/1025.060.
+      UI ticked +1 s during each 1.2 s paused interval, raw stayed fixed.
+      Do not use slider alone for drift, or auto-play to fix UI. See HANDOFF.md.
+- [ ] Wire content-time seeking into the Peacock Player and validate from the
+      installed extension, including when paused, playing and across a break.
+- [ ] Check standalone buffering outside of seeks.
+- [ ] Verify raw time vs content position, element replacement, seek persistence,
+      countdown/spinner reliability and whether any internal API is needed.
+      Avoid React internals unless real evidence rules out standard APIs.
 
-## Fixed product decisions
+## 2. Prove direct connectivity
 
-- Chrome MV3, two participants, host-authoritative session; either participant may control playback.
-- Pair manually: host exports a complete WebRTC offer, guest imports it and exports an answer, host imports the answer.
-- Clipboard text is the reliable baseline. QR encode/scan is an additional representation of the same payload.
-- WebRTC uses a reliable ordered `RTCDataChannel`, DTLS encryption, STUN-only ICE, and no trickle after export.
-- If no direct ICE path exists, fail clearly rather than relay. A lost connection may require a fresh offer/answer exchange.
-- During an ad, let that participant's ad run, pause a participant still on content, then barrier-resync after both return to content.
+- [x] Pair by clipboard: host exports offer, guest imports and exports answer,
+      host imports answer. Wait for complete ICE gathering with a timeout.
+- [x] Version and bound compressed bundles, validate before use, reject mismatched
+      sessions, roles, expired or malformed input. Share only over trusted chat:
+      SDP can disclose addresses. Authenticate the session handshake.
+- [x] Native ordered reliable RTCDataChannel, STUN only, no TURN. Verify selected
+      ICE pair via stats before displaying Direct P2P. Report RTT, timeout,
+      disconnect and re-pair required. Never silently relay.
+- [x] Test two Chromium profiles with host candidates, including invalid codes,
+      wrong secret, re-pairing, closing the UI and explicit disconnect.
+- [ ] Test two real networks with STUN. Confirm clean failure if NAT prevents
+      direct pairing.
 
-## Target layout and stack
+## 3. Synchronization engine
 
-```text
-apps/
-  extension/             WXT + vanilla TypeScript MV3 extension
-  harness/               Vite browser app with two simulated players
-packages/
-  protocol/              wire messages, pairing bundle codec, validation
-  sync-core/             pure host/guest state machine
-  webrtc-transport/      native RTCPeerConnection adapter
-  testkit/               fake clock/player/transport/ad detector
-```
+- [x] Define DOM-free Player, Transport and clock contracts. Keep raw video
+      probes in adapters. Model content ID/time, playback, readiness, ad vs
+      content vs unknown, and user actions separately from command effects.
+- [x] Deterministic simulated players, clock and transport. Validate versioned,
+      size-limited messages and session IDs at boundaries.
+- [x] Either peer controls; host serializes intents into revisioned commands.
+      Ignore stale operations; newer controls cancel scheduled starts.
+- [x] Four-timestamp ping/pong, low-RTT clock offset and jitter estimates,
+      shared future play deadline, immediate pause, coordinated seek/readiness
+      with timeout, periodic snapshots and sustained drift correction.
+- [x] Test concurrent controls, latency, skew, jitter, stale messages, failed
+      play, buffering, disconnect and no feedback loops. Aim for <150 ms
+      simulated start skew and <250 ms steady drift on good connections.
 
-Use npm workspaces, strict TypeScript, Vitest, Playwright, ESLint/Prettier, and a checked-in lockfile. Prefer small dependencies. Runtime-validate all clipboard and network input (for example with Zod). `sync-core` must not import DOM, Chrome, or WebRTC APIs.
+## 4. Playground
 
----
+- [ ] Two timestamped real videos, simulated or real networking, latency and
+      buffering controls, independent ads, drift and revision log. Automate
+      normal and unequal-ad scenarios in Playwright.
 
-## 1. Scaffold the workspace and contracts
+## 5. Integrate the extension
 
-- [ ] Create the workspace, shared TypeScript/lint/test configuration, scripts for `build`, `typecheck`, `lint`, `test`, and `test:e2e`.
-- [ ] Define interfaces in `sync-core`: `Player`, `Transport`, `Clock`, `Scheduler`, `AdDetector`, status/events, and unsubscribe types.
-- [ ] Define protocol version 1 as a discriminated union with runtime schemas:
-  - handshake/hello and protocol rejection
-  - heartbeat
-  - four-timestamp clock ping/pong and clock report
-  - guest playback intent
-  - host canonical command and authoritative snapshot
-  - ad status, hold, content-ready, resync-ready
-- [ ] Every channel envelope includes `version`, cryptographically random `sessionId`, `senderId`, `messageId`, and kind. Canonical host messages also include a monotonically increasing `revision`.
-- [ ] Implement deterministic fake clock/scheduler, player, ad detector, and paired in-memory transport in `testkit`.
+- [ ] Register service adapters by URL. Keep selectors and service-specific
+      time mapping out of the engine. Guard against mismatched content.
+- [ ] Tab content runtime owns connection and engine. Disposable popup and
+      tab-bound pairing page show status, autoplay errors, resync and disconnect.
+- [ ] Test the packaged extension in two profiles and live Peacock on two networks.
 
-Acceptance:
+## 6. Ads
 
-- [ ] Fresh install plus `npm run build && npm run typecheck && npm test` succeeds.
-- [ ] Protocol tests reject malformed, unknown-version, wrong-session, and oversized messages.
-- [ ] Core packages have no browser globals.
+- [ ] Validate detector using live traces; require stable content after ads.
+- [ ] CONTENT → AD HOLD → RESYNC. Never control ads. Hold content, remember
+      desired state and stable content anchor, wait for both ready, then resume
+      without retriggering breaks. Reject stale epochs; timeout visibly.
+- [ ] Test unequal, single-sided and consecutive ads, flicker, disconnect and
+      timeout. Verify a real break before claiming support.
 
-## 2. Implement normal playback synchronization as a pure state machine
+## 7. Harden and release
 
-- [ ] Implement explicit host and guest states; do not use module globals or arbitrary suppression sleeps.
-- [ ] Host serializes all intents. Guest controls send an intent; host emits the canonical operation. Host controls use the same canonical path.
-- [ ] Assign each canonical operation a revision and operation ID. Duplicate/stale messages are harmless. A newer pause/seek/ad hold cancels an older scheduled play.
-- [ ] Clock synchronization: guest sends `t0`; host returns receive/send times `t1`/`t2`; guest records `t3`. Estimate host-minus-guest offset as `((t1-t0) + (t2-t3))/2` and RTT as `(t3-t0) - (t2-t1)`. Keep low-RTT EWMA samples and report quality to the host.
-- [ ] Play: pause an observed local play while connected, canonicalize it, and schedule both players against a future host-clock deadline translated by the guest's offset. Choose lead time from measured RTT/jitter with bounded defaults.
-- [ ] Pause: canonicalize immediately and cancel pending starts.
-- [ ] Seek: debounce scrubbing; host broadcasts seek/prepare, each peer seeks and reports ready, then host schedules resume only if playback was meant to continue. Include a bounded timeout and visible degraded status.
-- [ ] Host sends a snapshot after transitions and about every 2 seconds. Guest predicts host content time and corrects only meaningful drift; thresholds are constants and tested.
-- [ ] Player adapters suppress only the expected programmatic events for an operation, with bounded cleanup; never rely on one global `remoteApplyInProgress` flag.
-
-Acceptance tests with fake clocks/transports:
-
-- [ ] Host and guest play/pause/seek, simultaneous intents, duplication, reordering, latency/jitter, and clocks skewed by at least five minutes.
-- [ ] No feedback loops; stale snapshots cannot undo newer controls.
-- [ ] Simulated starts are within 150 ms and steady playback converges within the configured drift bound.
-
-## 3. Implement coordinated ad handling in `sync-core`
-
-- [ ] Add room phases `CONTENT`, `AD_HOLD`, and `RESYNC`, each with an epoch/revision.
-- [ ] On either peer's ad-enter report, host captures desired post-ad state and a last-known stable content anchor, then broadcasts `AD_HOLD`.
-- [ ] A peer currently rendering an ad must not be paused, sought, or receive normal controls. A peer still rendering content pauses and immediately reports content-ready.
-- [ ] Require ad exit plus a stable content signal before reporting content-ready. When both are ready, seek both to the host-selected content anchor, wait for resync-ready, then use the normal shared-deadline resume if desired.
-- [ ] Ignore controls and snapshots from the wrong ad epoch. Add timeout/error state and a manual `force resync` action; never remain silently locked forever.
-
-Acceptance tests:
-
-- [ ] Host-only ad, guest-only ad, both ads, unequal lengths, back-to-back ads, detector flicker, disconnect during ad, and one peer timing out.
-- [ ] Ads continue locally, content waits, and both peers return to the same content position/state.
-
-## 4. Build manual signaling and native WebRTC transport
-
-- [ ] Implement pairing bundle schema `{version, sessionId, secret, role, createdAt, description}`. Generate IDs/secrets with Web Crypto.
-- [ ] After `setLocalDescription`, wait for ICE gathering `complete` (with explicit timeout) so SDP contains candidates. Host creates the ordered reliable data channel; guest receives it.
-- [ ] Encode as `FINGER1:<base64url(deflate(JSON))>` with checksum and strict decoded-size limits. Clipboard round trips must be deterministic and give actionable errors for truncation, role mismatch, expiry, or bad checksum.
-- [ ] Configure documented public STUN endpoints only. Do not configure TURN. Inspect `getStats()` after connection, report the selected candidate types, and reject/close any selected pair containing `relay`.
-- [ ] Perform an application handshake over the channel using the bundle session ID/secret before exposing `connected` to the sync engine.
-- [ ] Add connection-state handling, heartbeat timeout, clean close, and a clear `re-pair required` terminal state. On partition, tell the engine to pause safely.
-- [ ] Satisfy the same transport contract tests with both in-memory and real local WebRTC transports.
-
-Acceptance:
-
-- [ ] Two browser contexts on one machine connect by programmatically transferring exported offer/answer strings.
-- [ ] Playback protocol messages cross only the data channel; selected ICE candidates are asserted non-relay.
-- [ ] Pairing codec and transport have no dependency on extension UI or Peacock.
-
-## 5. Build the interactive two-player harness
-
-- [ ] Render host and guest fake players side by side, using the real `sync-core` and selectable in-memory or WebRTC transport.
-- [ ] Controls: play/pause/seek, trigger/end ad independently, alter clock offset, latency, jitter, loss/duplication/reordering, disconnect, and reconnect.
-- [ ] Show phase, revision, scheduled operation, drift, clock estimate, ad epoch, connection candidate type, and a bounded structured event log.
-- [ ] Add scenario buttons for the important normal-play and ad cases.
-
-Acceptance:
-
-- [ ] `npm run dev:harness` provides a repeatable one-machine debugging workflow.
-- [ ] Automated harness tests cover one normal session and unequal ad breaks.
-
-## 6. Build the MV3 extension and pairing UX
-
-- [ ] Content runtime in the selected Peacock tab owns `RTCPeerConnection`, player/ad adapters, and `sync-core`; popup/pairing pages are disposable controllers only.
-- [ ] Popup detects an eligible active Peacock tab and offers create, join, status, diagnostics, force-resync, disconnect, and re-pair actions.
-- [ ] Open a dedicated persistent extension pairing page tied to a tab ID. Implement the three-step offer/answer flow with copy, paste, validation, progress, cancel, and retry.
-- [ ] Display a warning that pairing data may contain public/local IP information and should only be shared with the friend.
-- [ ] Display `Direct P2P` only after stats verify a host/server-reflexive candidate pair. Clearly explain NAT/firewall failure and that no relay fallback exists.
-- [ ] Add QR output and camera scanning. If a compressed bundle exceeds safe single-QR capacity, split it into versioned, checksummed, numbered frames and reassemble out of order. Camera permission is requested only on explicit scan action; clipboard always remains available.
-- [ ] Keep all Chrome messaging typed and validate messages at each context boundary.
-
-Acceptance:
-
-- [ ] Unpacked extension pairs two Chrome profiles/tabs on one machine by clipboard.
-- [ ] Pairing page can close after connection without ending the session; closing/reloading the Peacock tab does end it clearly.
-- [ ] QR tests cover one-frame, multi-frame, missing-frame, duplicate-frame, and corrupt-frame cases.
-
-## 7. Implement and validate the Peacock adapter
-
-- [ ] First add an opt-in diagnostics mode that records a bounded, redacted timeline of video elements, ready state, current time, duration, play/pause/seeking events, and candidate ad DOM signals. Do not record account data or video titles.
-- [ ] Capture traces on current Peacock before choosing selectors. Document whether the same `<video>` and timeline survive ads.
-- [ ] Implement the baseline adapter with standard `HTMLMediaElement` APIs and robust rebinding when Peacock replaces the video element.
-- [ ] Implement a composite ad detector from validated current signals. Enter quickly; require approximately 1.5 seconds of stable content evidence to exit. Report signal source/confidence for diagnostics.
-- [ ] Keep any required Peacock internal/main-world bridge tiny, nonce-scoped, runtime-validated, and behind an adapter. Do not couple core logic to React fiber structure.
-- [ ] Detect autoplay/play promise rejection and show a user action instead of pretending synchronization succeeded.
-
-Acceptance:
-
-- [ ] Fixture tests cover video replacement, buffering, seek completion, denied play, countdown visibility changes, and ad/content timeline transitions.
-- [ ] Manual Peacock smoke test confirms play, pause, seek, guest controls, one ad break, and post-ad resync in two Chrome profiles.
-
-## 8. End-to-end tests, observability, and release hardening
-
-- [ ] Playwright launches two persistent Chromium profiles with the extension and a Peacock-like fixture page, transfers pairing bundles automatically, and runs normal/ad scenarios.
-- [ ] Add structured ring-buffer diagnostics export containing protocol/connection/player/ad transitions but no SDP, secrets, IP addresses, or browsing/account metadata.
-- [ ] Test malformed peer traffic, huge payloads, wrong secrets/sessions, second-peer attempts, connection loss, rapid controls, scheduled-operation cancellation, and extension context teardown.
-- [ ] Add CI for install, formatting, lint, typecheck, unit tests, build, and deterministic browser tests. Tests must not depend on public STUN or Peacock credentials.
-- [ ] Document local development, loading the unpacked extension, two-profile testing, manual pairing, privacy properties, direct-connect limitations, and troubleshooting.
-
-Release gate:
-
-- [ ] All automated checks pass from a clean clone.
-- [ ] No PeerJS, WebSocket relay, signaling backend, TURN URL, or remote executable code ships.
-- [ ] Real two-network smoke test verifies a non-relay candidate pair and acceptable play/seek/ad behavior.
+- [ ] Navigation/teardown, bounded redacted diagnostics, malformed input,
+      long sessions, CI from clean install, packaging and troubleshooting.
+- [ ] Later: QR pairing, reconnection, episode changes, second service.

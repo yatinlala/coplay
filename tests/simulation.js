@@ -1,0 +1,110 @@
+import { synchronize } from '../src/sync/engine.ts';
+
+export function party({ latency = 40, skew = 300000, playing = false, guestContent = 'movie' } = {}) {
+  let now = 0;
+  const queue = new Map();
+  let id = 0;
+  function after(ms, callback) {
+    const key = ++id;
+    queue.set(key, {at: now + ms, callback});
+    return () => queue.delete(key);
+  }
+  async function advance(ms) {
+    const end = now + ms;
+    let budget = 100000;
+    while (true) {
+      let first;
+      for (const [key, task] of queue) {
+        if (task.at <= end && (!first || task.at < first.at)) first = {key, ...task};
+      }
+      if (!first) break;
+      if (--budget === 0) throw new Error('Event loop did not settle');
+      now = first.at;
+      queue.delete(first.key);
+      first.callback();
+      await Promise.resolve();
+    }
+    now = end;
+  }
+
+  function video(contentId) {
+    let position = 20;
+    let since = 0;
+    let listener;
+    let cancelSeek;
+    function update(changes) {
+      position = player.read().position;
+      since = now;
+      Object.assign(player, changes);
+    }
+    const player = {
+      contentId, playing, ready: true, phase: 'content', seekDelay: 100,
+      blocked: false, starts: [], seeks: [], pauses: [],
+      read() {
+        const {contentId, phase, ready, playing} = player;
+        const elapsed = playing && ready ? (now - since) / 1000 : 0;
+        return {contentId, phase, ready, playing, position: position + elapsed};
+      },
+      onIntent(fn) { listener = fn; return () => { listener = undefined; }; },
+      async play() {
+        if (player.blocked) throw new Error('Autoplay denied');
+        player.starts.push(now);
+        update({playing: true});
+      },
+      pause() { player.pauses.push(now); update({playing: false}); },
+      seek(to) {
+        player.seeks.push(to);
+        cancelSeek?.();
+        update({ready: false});
+        position = to;
+        cancelSeek = after(player.seekDelay, () => update({ready: true}));
+      },
+      // Native controls have already affected the element before the event arrives.
+      user(action, to) {
+        if (action === 'play') update({playing: true});
+        if (action === 'pause') update({playing: false});
+        if (action === 'seek') player.seek(to);
+        listener?.({action, position: to});
+      },
+      buffer(ms) {
+        update({ready: false});
+        after(ms, () => update({ready: true}));
+      },
+      drift(seconds) { position += seconds; },
+    };
+    return player;
+  }
+
+  const messages = [];
+  function channel(from) {
+    const link = {
+      session: 'test-party',
+      subscribe(receive, disconnect) {
+        link.receive = receive;
+        link.disconnect = disconnect;
+        return () => { link.receive = link.disconnect = undefined; };
+      },
+      send(text) {
+        const packet = JSON.parse(text);
+        const deliver = () => link.other.receive?.(text);
+        messages.push({from, packet, deliver});
+        const delay = typeof latency === 'function' ? latency(messages.length, packet.message) : latency;
+        after(delay, deliver);
+      },
+    };
+    return link;
+  }
+  const host = video('movie');
+  const guest = video(guestContent);
+  host.link = channel('host');
+  guest.link = channel('guest');
+  host.link.other = guest.link;
+  guest.link.other = host.link;
+  host.engine = synchronize('host', host, host.link, {now: () => now, after});
+  guest.engine = synchronize('guest', guest, guest.link, {now: () => now + skew, after});
+  return {
+    host, guest, advance, messages,
+    drift: () => Math.abs(host.read().position - guest.read().position),
+    disconnect() { host.link.disconnect?.(); guest.link.disconnect?.(); },
+  };
+}

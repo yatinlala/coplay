@@ -1,0 +1,27 @@
+{
+  "name": "finger",
+  "version": "0.2.0",
+  "description": "",
+  "scripts": {
+    "test": "npm run typecheck && npm run test:sync && npm run build && playwright test",
+    "build": "vite build",
+    "typecheck": "tsc",
+    "test:sync": "node --test tests/sync.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yatinlala/finger.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/yatinlala/finger/issues"
+  },
+  "homepage": "https://github.com/yatinlala/finger#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "private": true
+}

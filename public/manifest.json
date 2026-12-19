@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Finger",
+  "version": "0.2.1",
+  "description": "Test direct browser pairing and inspect local Peacock playback.",
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [{
+    "matches": ["https://www.peacocktv.com/*"],
+    "js": ["content.js"]
+  }]
+}
