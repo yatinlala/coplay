@@ -31,8 +31,7 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
   starting = true;
   syncError = '';
   // A restart pauses both players first; carry on as before it.
-  const last = engine?.status();
-  const resume = last && ['Closed', 'Disconnected'].includes(last.error) ? last.desired : undefined;
+  const resume = engine?.status().desired || undefined;
   engine = undefined;
   try {
     const next = await peacockPlayer();
