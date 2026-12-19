@@ -50,7 +50,7 @@ function pairStatus() {
   const sync = engine?.status();
   return {
     ...(peer?.status() ?? {phase: 'idle' as const}),
-    ad: sync?.localAd ? 'local' : sync?.peerAd ? 'peer' : '',
+    ad: sync?.localAd ? (adapter?.read().playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
     sync: starting ? 'starting' : sync?.mode ?? 'stopped',
     syncError: sync?.error || syncError,
   };

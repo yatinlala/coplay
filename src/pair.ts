@@ -33,7 +33,8 @@ function render(status: Status) {
     code.value = 'code' in status ? status.code : '';
   }
   if (status.phase === 'connected') {
-    const ad = status.sync === 'stopped' ? '' : status.ad === 'local' ? 'Ad break on your side · sync resumes after it'
+    const ad = status.sync === 'stopped' ? '' : status.ad === 'held' ? 'An ad is paused on your side · press play in Peacock'
+      : status.ad === 'local' ? 'Ad break on your side · sync resumes after it'
       : status.ad === 'peer' ? 'Waiting for their ad to finish…' : '';
     el('sync').textContent = [ad || modes[status.sync], status.syncError].filter(Boolean).join(' · ');
   }

@@ -4,6 +4,13 @@ import { seekPeacock } from './peacock-seek.ts';
 
 const settle = 8000;
 
+// The same episode opens as /vod/_/<id> or /vod/GMO_.../<id>, depending on the
+// link that was followed. Only the final ID identifies it.
+function contentId() {
+  const id = location.pathname.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\/?$)/i)?.[0];
+  return id?.toLowerCase() ?? location.pathname;
+}
+
 // Content position = raw video time - offset. Watched ads stay in raw time, so
 // the offset depends on the segment. The scrubber shows whole seconds, resets to
 // 0 after an ad and was then seen ~17 s wrong for ~19 s. Only trust it when a
@@ -16,10 +23,11 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   let goal: { position: number; coarse: boolean; pause?: boolean; back?: number } | undefined;
   let playing = !video.paused;
   // From the first sign of an ad until the offset is measured again.
-  let ad: { entry: number; moved: boolean; user: boolean; tries: number; returning?: boolean; since?: number } | undefined;
+  let ad: { entry: number; moved: boolean; user: boolean; tries: number; returning?: boolean; since?: number; settle: number } | undefined;
   let picked: { position: number; at: number } | undefined;
   let last = 0;
   let before = video.currentTime; // raw time at the previous check
+  const offsets: number[] = [];
   let listener: ((intent: Intent) => void) | undefined;
 
   function slider() {
@@ -41,10 +49,28 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     if (!next) video.pause();
   }
 
-  function enterAd(entry?: number) {
+  // `settle`: how long to wait without a countdown before believing it's content.
+  function enterAd(entry?: number, settle = 300) {
     last = entry ?? position();
     offset = goal = undefined;
-    ad = {entry: last, moved: false, user: false, tries: 0};
+    ad = {entry: last, moved: false, user: false, tries: 0, settle};
+  }
+
+  // A seek made while playing starts an unwatched ad up to a second before the
+  // countdown appears, with the scrubber already on the target. Ads only ever
+  // add raw time, so landing too early means an ad. Returns the settle time for
+  // a suspected ad, or 0 for content.
+  function suspect(target: number) {
+    const next = video.currentTime - target;
+    if (next < -0.5) return 5000;
+    if (offset === undefined || Math.abs(next - offset) < 0.5) return 0;
+    if (target > before - offset) return next < offset ? 5000 : 0;
+    return offsets.some(known => Math.abs(known - next) < 0.5) ? 0 : 1500;
+  }
+
+  function setOffset(next: number) {
+    offset = next;
+    if (!offsets.some(known => Math.abs(known - next) < 0.05)) offsets.push(next);
   }
 
   // Seek to a known second to learn the offset, then return to where we were.
@@ -60,6 +86,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     if (peacock.signals().countdown) {
       if (!ad) enterAd();
       ad!.since = undefined;
+      ad!.settle = 300;
       if (goal) goal = undefined;
       return;
     }
@@ -71,7 +98,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       return;
     }
     ad.since ??= performance.now();
-    if (performance.now() - ad.since >= 300) measure(expected(shown) + 5 * ad.tries);
+    if (performance.now() - ad.since >= ad.settle) measure(expected(shown) + 5 * ad.tries);
   }
 
   function expected(shown: number) { return ad!.moved ? shown : ad!.entry; }
@@ -113,7 +140,9 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     }
     if (goal && !goal.coarse) return;
     if (goal && Math.abs(shown - Math.floor(goal.position)) < 1.5) {
-      offset = video.currentTime - Math.floor(goal.position);
+      const wait = goal.back === undefined ? suspect(Math.floor(goal.position)) : 0;
+      if (wait) return enterAd(goal.position, wait);
+      setOffset(video.currentTime - Math.floor(goal.position));
       if (goal.pause) setPlaying(false);
       return;
     }
@@ -131,9 +160,11 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       ad.since = undefined;
       return;
     }
+    const wait = suspect(shown);
+    if (wait) enterAd(shown, wait);
     // A nearby value is the same segment; the existing offset is as good.
-    if (offset === undefined || Math.abs(video.currentTime - shown - offset) >= 1.5) {
-      offset = video.currentTime - shown;
+    else if (offset === undefined || Math.abs(video.currentTime - shown - offset) >= 1.5) {
+      setOffset(video.currentTime - shown);
     }
     listener?.({action: 'seek', position: position()});
   }
@@ -199,7 +230,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
 
   return {
     read: () => ({
-      contentId: location.pathname,
+      contentId: contentId(),
       phase: ad || peacock.signals().countdown ? 'ad'
         : peacock.video() !== video || ui() === undefined || offset === undefined ? 'unknown' : 'content',
       position: position(),

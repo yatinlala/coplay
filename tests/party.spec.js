@@ -20,18 +20,21 @@ function fixture(media, adBefore, watched = true) {
       const raw = c => c + (c >= start + 1.5 ? length : 0);
       const content = r => r >= start + length ? r - length : r;
       let s = bar.firstElementChild, previous = 0, inside = 0;
-      let watched = ${watched}, drag = false, last = 0, inAd = false, landing, wrong = 0;
+      let ours = false, watched = ${watched}, drag = false, last = 0, inAd = false, landing, wrong = 0;
       window.controlled = [];
-      for (const name of ['play', 'pause']) {
-        const original = v[name].bind(v);
-        v[name] = () => { if (inAd) controlled.push(name); return original(); };
-      }
-      v.addEventListener('seeking', () => { if (inAd) controlled.push('seek'); });
+      // Events, not wrapped methods: the extension calls from an isolated world.
+      for (const name of ['play', 'pause']) v.addEventListener(name, () => { if (inAd) controlled.push(name); });
+      v.addEventListener('seeking', () => { if (inAd && !ours) controlled.push('seek'); ours = false; });
       function go(c) {
         wrong = 0;
         if (!watched && c >= start && content(v.currentTime) < start) {
           landing = c;
-          enter();
+          inAd = true;
+          // While playing, the countdown comes late and the scrubber stays.
+          if (v.paused) enter(); else setTimeout(enter, 800);
+          watched = true;
+          s.value = last = c;
+          ours = true;
           v.currentTime = start + 0.01;
         } else { s.value = last = c; v.currentTime = raw(c); }
       }
@@ -52,7 +55,7 @@ function fixture(media, adBefore, watched = true) {
           if (landing === undefined) { wrong = 17; setTimeout(show, 800); } else { const to = landing; landing = undefined; s.value = last = 0; v.currentTime = raw(to); setTimeout(show, 300); }
         }, 100);
       }
-      function show() { if (!drag && !v.seeking) s.value = last = Math.floor(content(v.currentTime)) + wrong; }
+      function show() { if (!inAd && !drag && !v.seeking) s.value = last = Math.floor(content(v.currentTime)) + wrong; }
       function bind() {
         s.addEventListener('mousedown', () => { drag = true; });
         s.addEventListener('mouseup', () => { drag = false; go(Number(last)); });
@@ -161,6 +164,19 @@ test('two packaged extensions stay in sync through native controls with differen
       await synced(both, 'In sync · paused');
       expect(await apart(host, guest, 20, never)).toBeLessThan(0.2);
     }
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});
+
+test('the same episode opened through different links still synchronizes', async () => {
+  const [a, b] = await Promise.all([profile(), profile()]);
+  const id = '4ee84e1e-245a-3000-8000-00000000abcd';
+  try {
+    const host = await watch(a, fixture(media, 20), `/watch/playback/vod/_/${id}`);
+    const guest = await watch(b, fixture(media, 20), `/watch/playback/vod/GMO_00000000100_01/${id.toUpperCase()}`);
+    await connect(host, guest);
+    await synced([host, guest], 'In sync · paused');
   } finally {
     await Promise.all([a.close(), b.close()]);
   }
