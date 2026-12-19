@@ -12,6 +12,13 @@ function contentId() {
   return id?.toLowerCase() ?? location.pathname;
 }
 
+// Is there content to synchronize, not an ad, a menu or a page still loading?
+export function peacockReady() {
+  const { countdown } = peacock.signals();
+  const slider = document.querySelector<HTMLInputElement>('input[type="range"][data-testid="scrubber-bar"]');
+  return !countdown && !!slider?.max && !slider.disabled && (peacock.video()?.readyState ?? 0) >= HTMLMediaElement.HAVE_FUTURE_DATA;
+}
+
 // Content position = raw video time - offset. Watched ads stay in raw time, so
 // the offset depends on the segment. The scrubber shows whole seconds, resets to
 // 0 after an ad and was then seen ~17 s wrong for ~19 s. Only trust it when a

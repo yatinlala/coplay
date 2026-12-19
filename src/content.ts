@@ -1,5 +1,5 @@
 import { Peer } from './transport/peer';
-import { peacockPlayer } from './adapters/peacock-player';
+import { peacockPlayer, peacockReady } from './adapters/peacock-player';
 import { synchronize } from './sync/engine';
 import type { Clock } from './sync/contracts';
 import { decode } from './transport/bundle';
@@ -34,12 +34,22 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
   const resume = engine?.status().desired || undefined;
   engine = undefined;
   try {
-    const next = await peacockPlayer();
-    if (current.status().phase !== 'connected') return next.close();
+    // People often pair before opening a video or during its first ads.
+    const connected = () => current.status().phase === 'connected';
+    let next: Awaited<ReturnType<typeof peacockPlayer>> | undefined;
+    for (let tries = 1; !next; ) {
+      while (connected() && !peacockReady()) await new Promise(resolve => setTimeout(resolve, 500));
+      if (!connected()) return;
+      try { next = await peacockPlayer(); } catch (error) {
+        if (peacockReady() && ++tries > 3) throw error;
+      }
+    }
+    if (!connected()) return next.close();
     // The adapter seeks after ads, so it must not outlive the engine.
-    const player = {...next, onIntent(listener: Parameters<typeof next.onIntent>[0]) {
-      const unlisten = next.onIntent(listener);
-      return () => { unlisten(); next.close(); };
+    const ready = next;
+    const player = {...ready, onIntent(listener: Parameters<typeof ready.onIntent>[0]) {
+      const unlisten = ready.onIntent(listener);
+      return () => { unlisten(); ready.close(); };
     }};
     engine = synchronize(role, player, current.transport(), clock, resume);
   } catch (error) {
@@ -56,6 +66,7 @@ function pairStatus() {
     ad: sync?.localAd ? (sync.playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
     sync: starting ? 'starting' : sync?.mode ?? 'stopped',
     syncError: sync?.error || syncError,
+    position: sync?.position,
   };
 }
 export type PairStatus = ReturnType<typeof pairStatus>;

@@ -8,7 +8,7 @@ import { generator } from './fuzz.js';
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier.endsWith('/peacock-player')) {
-      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a)'), shortCircuit: true};
+      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a); export const peacockReady = () => true'), shortCircuit: true};
     }
     if (specifier.startsWith('.') && context.parentURL?.includes('/src/') && !/\.ts$/.test(specifier)) specifier += '.ts';
     return next(specifier, context);

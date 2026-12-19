@@ -67,3 +67,15 @@ test('one slow clock sample does not linger', () => {
   t.sample(2000, 2040, 2040, 2080);
   assert.ok(Math.abs(t.offset) < 1, `${t.offset} ms`);
 });
+
+test('waits for the other player as long as it takes, e.g. a long first ad', async () => {
+  for (const [early, late] of [['host', 'guest'], ['guest', 'host']]) {
+    const w = world({playing: true});
+    w[early].start();
+    await w.advance(120000);
+    assert.notEqual(w[early].engine.status().mode, 'stopped');
+    w[late].start();
+    await w.advance(5000);
+    w.converged(true);
+  }
+});

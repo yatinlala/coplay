@@ -265,3 +265,23 @@ test('seeking over unwatched breaks runs both ads and lands together', async () 
     expect(content).toBeLessThan(60);
   });
 });
+
+test('pairing during an ad waits for it, then starts by itself', async () => {
+  test.setTimeout(60000);
+  const [a, b] = await Promise.all([profile(), profile()]);
+  try {
+    const host = await watch(a, fixture(media, 1, false));
+    const guest = await watch(b, fixture(media, 1000));
+    await native(host, 'play');
+    await host.page.waitForSelector('[data-testid=countdown]');
+    await connect(host, guest);
+    await expect(host.pair.locator('#sync')).toHaveText(/Waiting for your video/);
+    await expect(guest.pair.locator('#sync')).toHaveText(/Waiting for the other player/);
+    await synced([host, guest], 'In sync · playing');
+    await host.page.waitForTimeout(2500);
+    expect(await apart(host, guest, 1, 1000)).toBeLessThan(0.3);
+    expect(await host.page.evaluate(() => controlled)).toEqual([]);
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});

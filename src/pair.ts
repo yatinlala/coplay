@@ -44,7 +44,7 @@ function render(status: Status) {
 }
 
 const modes: Record<string, string> = {
-  starting: 'Reading player…', calibrating: 'Measuring connection…', waiting: 'Waiting for host…',
+  starting: 'Waiting for your video · open the same one, outside of ads', calibrating: 'Waiting for the other player…', waiting: 'Waiting for host…',
   preparing: 'Getting both players ready…', scheduled: 'Starting…', playing: 'In sync · playing',
   paused: 'In sync · paused', stopped: 'Sync stopped',
 };

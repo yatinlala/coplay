@@ -314,7 +314,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       }
     }
     if ((content && (mode === 'paused' || (mode === 'playing' && state.ready && state.playing)))
-        || ((localAd || peerAd) && now < adDeadline)) deadline = now + timeout;
+        || ((localAd || peerAd) && now < adDeadline)
+        || !heard) deadline = now + timeout;
     if (now >= deadline) return stop('Timed out waiting for playback');
     if (now >= nextUpdate) {
       nextUpdate = now + 2000;
@@ -332,7 +333,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   const unlisten = player.onIntent(intent => guard(() => local(intent)));
   guard(() => { if (safe()) { hold(); tick(); } });
   return {
-    status: () => ({mode, rev, desired, playing: player.read().playing, localAd, peerAd, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
+    status: () => ({mode, rev, desired, playing: player.read().playing, position: player.read().position, localAd, peerAd, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
     close: () => stop('Closed'),
   };
 }
