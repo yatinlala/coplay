@@ -19,10 +19,12 @@ def state():
     return js('const[x,y]=await Promise.all([store.read(store.A),store.read(store.B)]);return JSON.stringify([x,y,await store.stat()])')
 def settle(want,limit=90):
     """until both report the same steady mode; ads get extra time"""
-    t=time.time(); adtime=0; sawad=False; nudged=0
+    t=time.time(); ok=t; adtime=0; sawad=False; nudged=0
     while True:
         a,b,s=state(); ad=any(x['ad'] for x in s) or a['ad'] or b['ad']
-        if any(x['sync']=='stopped' or x['phase']!='connected' for x in s): return 'STOPPED '+json.dumps(s),sawad,time.time()-t
+        # It should start again by itself soon after an outage.
+        if any(x['sync']!='stopped' for x in s): ok=time.time()
+        if any(x['phase']!='connected' for x in s) or time.time()-ok>15: return 'STOPPED '+json.dumps(s),sawad,time.time()-t
         if not ad and s[0]['sync']==s[1]['sync']==want: return None,sawad,time.time()-t-adtime
         if ad:
             sawad=True

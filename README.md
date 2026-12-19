@@ -31,7 +31,8 @@ Good to know:
 - If a video has to load, the other waits for up to a minute. After a longer
   outage or when you both go to the next episode, syncing starts again by itself.
   **Resync** does it by hand.
-- Peacock's own "Something went wrong" page needs a reload and pairing again.
+- If Peacock shows "Something went wrong", press its **Dismiss** button. Syncing
+  starts again by itself. Reloading the tab works too, but means pairing again.
 - Codes expire after ten minutes. They contain connection credentials and
   possibly IP addresses, so only send them to the person you're watching with in
   a private chat. Finger checks that the other side has the codes, not who it is.

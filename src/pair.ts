@@ -36,7 +36,8 @@ function render(status: Status) {
     const ad = status.sync === 'stopped' ? '' : status.ad === 'held' ? 'An ad is paused on your side · press play in Peacock'
       : status.ad === 'local' ? 'Ad break on your side · sync resumes after it'
       : status.ad === 'peer' ? 'Waiting for their ad to finish…' : '';
-    el('sync').textContent = [ad || (status.sync === 'preparing' && status.ready ? 'Waiting for their video to load…' : modes[status.sync]), status.syncError].filter(Boolean).join(' · ');
+    el('sync').textContent = status.lost ? 'Your video is gone · dismiss the error in Peacock or open the episode again'
+      : [ad || (status.sync === 'preparing' && status.ready ? 'Waiting for their video to load…' : modes[status.sync]), status.syncError].filter(Boolean).join(' · ');
   }
   el('detail').textContent = status.phase === 'connected'
     ? `${status.path} · RTT ${status.rtt ?? '…'} ms` : status.phase === 'closed'

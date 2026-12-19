@@ -113,6 +113,8 @@ export async function wiring({ready = () => 200} = {}) {
   const makers = new Map([[host, host.make], [guest, guest.make]]);
   for (const s of [host, guest]) s.make = () => makers.get(pick())();
   globalThis.fakePlayer = host.make;
+  host.element = {}; guest.element = {};
+  document.querySelector = selector => selector.startsWith('video') ? pick().element ?? null : null;
   globalThis.fakeReady = () => !pick().away;
   globalThis.fakeContent = () => pick().content ?? '/movie';
   const offer = async (s, request, phase) => {
@@ -239,10 +241,23 @@ test('starts again by itself when a video returns or both open the next episode'
     await w.advance(3000);
     const self = w[name], other = w[name === 'host' ? 'guest' : 'host'];
     self.away = true;
+    self.element = undefined;
     self.content = '/watch/error';
     await w.advance(8000);
     assert.match(await w.modes(), /^stopped\/stopped/);
     self.content = undefined;
+    self.element = {};
+    self.away = false;
+    await w.advance(6000);
+    assert.match(await w.modes(), /^playing\/playing/);
+    // Peacock's error screen keeps the address. Dismissing it opens a new player.
+    self.video.phase = 'unknown';
+    self.element = undefined;
+    self.away = true;
+    await w.advance(5000);
+    assert.equal((await self.status()).lost, true);
+    self.video.phase = 'content';
+    self.element = {};
     self.away = false;
     await w.advance(6000);
     assert.match(await w.modes(), /^playing\/playing/);

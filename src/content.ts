@@ -17,7 +17,7 @@ let peer: Peer | undefined;
 let engine: ReturnType<typeof synchronize> | undefined;
 let starting = false;
 let syncError = '';
-let stoppedAt: string | undefined; // the episode, while its video is there
+let used: { video: unknown; content: string } | undefined; // by the latest engine
 
 const clock: Clock = {
   now: () => performance.now(),
@@ -48,14 +48,15 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
     if (!connected()) return next.close();
     // The adapter seeks after ads, so it must not outlive the engine.
     const ready = next;
-    const player = {...ready, onIntent(listener: Parameters<typeof ready.onIntent>[0]) {
+    const held = {...ready, onIntent(listener: Parameters<typeof ready.onIntent>[0]) {
       const unlisten = ready.onIntent(listener);
       return () => { unlisten(); ready.close(); };
     }};
-    engine = synchronize(role, player, current.transport(), clock, resume);
+    engine = synchronize(role, held, current.transport(), clock, resume);
   } catch (error) {
     syncError = (error as Error).message;
   } finally {
+    used = {video: player.video(), content: contentId()};
     starting = false;
   }
 }
@@ -66,18 +67,11 @@ function resync() {
   peer!.onsync?.();
 }
 
-// When the network fails, Peacock shows an error page and later returns with a
-// new player. Also start again once someone opened another episode.
+// After a network or playback error, Peacock returns with a new player. Also
+// start again once someone opened another episode.
 setInterval(() => {
-  if (peer?.status().phase !== 'connected' || starting || (engine && engine.status().mode !== 'stopped')) {
-    stoppedAt = undefined;
-    return;
-  }
-  const now = peacockReady() ? contentId() : '';
-  stoppedAt ??= now;
-  if (now === stoppedAt) return;
-  stoppedAt = now;
-  if (now) resync();
+  if (peer?.status().phase !== 'connected' || starting || !used || !peacockReady()) return;
+  if (player.video() !== used.video || contentId() !== used.content) resync();
 }, 1000);
 
 function pairStatus() {
@@ -87,6 +81,7 @@ function pairStatus() {
     ad: sync?.localAd ? (sync.playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
     sync: starting ? 'starting' : sync?.mode ?? 'stopped',
     syncError: sync?.error || syncError,
+    lost: !starting && !player.video(),
     ready: sync?.ready,
     position: sync?.position,
   };
