@@ -33,7 +33,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // From the first sign of an ad until the offset is measured again.
   // `landing`: Peacock itself still has to seek to the target. `user`: to an
   // unknown one. `seen`, `gone`: the countdown appeared, and when it disappeared.
-  let ad: { entry: number; began: number; landing?: boolean; user?: boolean; since?: number; gone?: number; seen?: boolean; settle: number } | undefined;
+  let ad: { entry: number; began: number; landing?: boolean; user?: boolean; since?: number; gone?: number; stuck?: number; seen?: boolean; settle: number } | undefined;
   let picked: { position: number; at: number } | undefined; // not yet followed by a seek
   let pressed = -Infinity;
   let last = 0;
@@ -125,17 +125,21 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
         enterAd(commanded);
         ad!.landing = commanded !== undefined;
       }
-      ad!.since = ad!.gone = undefined;
+      ad!.since = ad!.gone = ad!.stuck = undefined;
       ad!.seen = true;
       ad!.settle = 300;
       goal = undefined;
       return;
     }
+    const moving = video.paused || video.currentTime !== before;
     if (!video.seeking) before = video.currentTime;
     if (!ad) return;
     const now = performance.now();
+    // The countdown can vanish long before the ad ends. Only a stuck video without
+    // either countdown or content is a failure, e.g. an error screen.
     ad.gone ??= now;
-    if (now - ad.gone > 20000) { // No content after the ad, e.g. an error screen.
+    if (moving || ad.stuck === undefined) ad.stuck = now;
+    if (now - ad.stuck > 30000 || (!video.paused && now - ad.gone > 180000)) {
       ad = goal = undefined;
       return;
     }

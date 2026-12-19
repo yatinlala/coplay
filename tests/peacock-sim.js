@@ -108,6 +108,8 @@ export function installSim() {
       if (ad) {
         const n = ad.b.length / ad.b.ads;
         const k = Math.floor((t - ad.b.raw) / n);
+        // Seen live: the countdown vanished with 30 s or more of the ad left.
+        if (o.hideAfter && t - ad.b.raw > o.hideAfter) document.querySelector('#cd').innerHTML = '';
         if (t >= ad.b.raw + ad.b.length - .001) leave();
         else if (k > ad.n) { // Next ad of the same break: the countdown flickers.
           ad.n = k; document.querySelector('#cd').innerHTML = '';

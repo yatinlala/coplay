@@ -249,7 +249,7 @@ test('video replaced or error screen: never reports an endless ad, never seeks t
       if (mode !== 'content') await b.ad();
       if (mode === 'content' || mode === 'during') b.sim.swap();
       const n = b.sim.log.length;
-      await advance(45000);
+      await advance(mode === 'screen' ? 200000 : 45000);
       out.push({mode, phase: b.player.read().phase, touched: b.sim.log.slice(n).map(l => l.what)});
       b.player.close();
     }
@@ -363,5 +363,24 @@ test('tiny jumps made by the player itself are neither controls nor ads', async 
     expect.soft(r.intents, `${playing} ${by}`).toEqual([]);
     expect.soft(r.ads).toEqual(Array(4).fill('content'));
     clean(r);
+  }
+});
+
+test('an ad that loses its countdown is still an ad until content returns', async ({page}) => {
+  for (const seek of [false, true]) for (const pause of [false, true]) {
+    const r = await page.evaluate(async ([seek, pause]) => {
+      const b = await begin({at: 92, playing: true, hideAfter: 15, breaks: [{at: 100, length: 90.1}]});
+      if (seek) b.sim.user.pick(150);
+      await b.ad();
+      await b.run(40000);
+      const during = [b.player.read().phase];
+      if (pause) { b.sim.user.pause(); await b.run(90000); during.push(b.player.read().phase); b.sim.user.play(); }
+      await b.run(30000);
+      during.push(b.player.read().phase);
+      await b.content();
+      return b.end({during});
+    }, [seek, pause]);
+    for (const phase of r.during) expect.soft(phase, `${seek} ${pause}`).toBe('ad');
+    clean(r, {at: seek ? 150 : 100, within: 3});
   }
 });
