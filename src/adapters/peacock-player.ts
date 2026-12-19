@@ -9,7 +9,7 @@ function note(what: string, ...numbers: (number | undefined)[]) {
   if (trace.length > 2000) trace.splice(0, 500);
 }
 
-const settle = 8000;
+const settle = 20000;
 const speedup = 0.08;
 
 // The same episode opens as /vod/_/<id> or /vod/GMO_.../<id>, depending on the

@@ -66,6 +66,7 @@ function pairStatus() {
     ad: sync?.localAd ? (sync.playing ? 'local' : 'held') : sync?.peerAd ? 'peer' : '',
     sync: starting ? 'starting' : sync?.mode ?? 'stopped',
     syncError: sync?.error || syncError,
+    ready: sync?.ready,
     position: sync?.position,
   };
 }

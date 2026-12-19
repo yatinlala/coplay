@@ -7,7 +7,7 @@ const tolerance = 0.15;
 const aligned = 0.05;
 // Smallest drift worth correcting while playing, besides network jitter.
 const noise = 0.06;
-const timeout = 12000;
+const timeout = 60000; // A slow connection can stall a video for a good while.
 const adTimeout = 600000;
 // Both players usually reach the same break a moment apart. Let the later one
 // play into it, so the ads run together instead of one after the other.
@@ -36,6 +36,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let guestReady = false;
   let lead = 300;
   let deadline = clock.now() + timeout;
+  let smooth = clock.now(); // when playback last wasn't stalled
   let nextUpdate = clock.now();
   let lastSnapshot = -Infinity;
   let outstanding: number | undefined;
@@ -300,8 +301,15 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       else place();
     } else if (mode === 'paused' && !placed) placed = positionAt(target, false);
     else if (mode === 'playing' && !started) begin();
-    const state = player.read();
+    let state = player.read();
     const content = state.phase === 'content';
+    // Our video is loading: have the other wait too, and continue from here.
+    if (mode !== 'playing' || !started || !content || state.ready) smooth = now;
+    else if (now - smooth > 2000) {
+      smooth = now;
+      local({action: 'seek', position: state.position});
+      state = player.read();
+    }
     if (mode === 'preparing' && calibrated && content && placed && !localAd && !peerAd
         && state.ready && !state.playing && Math.abs(state.position - target) <= tolerance) {
       if (!host && !localReady) send({kind: 'ready', rev});
@@ -333,7 +341,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   const unlisten = player.onIntent(intent => guard(() => local(intent)));
   guard(() => { if (safe()) { hold(); tick(); } });
   return {
-    status: () => ({mode, rev, desired, playing: player.read().playing, position: player.read().position, localAd, peerAd, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
+    status: () => ({mode, rev, desired, playing: player.read().playing, position: player.read().position, localAd, peerAd, ready: localReady, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
     close: () => stop('Closed'),
   };
 }

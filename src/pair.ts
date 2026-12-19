@@ -36,7 +36,7 @@ function render(status: Status) {
     const ad = status.sync === 'stopped' ? '' : status.ad === 'held' ? 'An ad is paused on your side · press play in Peacock'
       : status.ad === 'local' ? 'Ad break on your side · sync resumes after it'
       : status.ad === 'peer' ? 'Waiting for their ad to finish…' : '';
-    el('sync').textContent = [ad || modes[status.sync], status.syncError].filter(Boolean).join(' · ');
+    el('sync').textContent = [ad || (status.sync === 'preparing' && status.ready ? 'Waiting for their video to load…' : modes[status.sync]), status.syncError].filter(Boolean).join(' · ');
   }
   el('detail').textContent = status.phase === 'connected'
     ? `${status.path} · RTT ${status.rtt ?? '…'} ms` : status.phase === 'closed'
@@ -45,7 +45,7 @@ function render(status: Status) {
 
 const modes: Record<string, string> = {
   starting: 'Waiting for your video · open the same one, outside of ads', calibrating: 'Waiting for the other player…', waiting: 'Waiting for host…',
-  preparing: 'Getting both players ready…', scheduled: 'Starting…', playing: 'In sync · playing',
+  preparing: 'Loading your video…', scheduled: 'Starting…', playing: 'In sync · playing',
   paused: 'In sync · paused', stopped: 'Sync stopped',
 };
 

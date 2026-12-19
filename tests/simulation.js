@@ -32,6 +32,7 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
     let since = 0;
     let listener;
     let cancelSeek;
+    let stalled = 0;
     let rate = 1;
     let cancelRate;
     function update(changes) {
@@ -93,7 +94,7 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         cancelSeek?.();
         update({ready: false});
         position = to;
-        cancelSeek = after(player.seekDelay, () => update({ready: true}));
+        cancelSeek = after(Math.max(player.seekDelay, stalled - now), () => update({ready: true}));
       },
       // Native controls have already affected the element before the event arrives.
       user(action, to) {
@@ -102,7 +103,9 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         if (action === 'seek') player.seek(to);
         listener?.({action, position: to});
       },
+      // Seeking doesn't help while the connection is slow.
       buffer(ms) {
+        stalled = now + ms;
         update({ready: false});
         after(ms, () => update({ready: true}));
       },

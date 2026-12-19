@@ -111,16 +111,30 @@ test('close small drift by speed, large drift by seeking, and recover from buffe
   assert.equal(p.guest.adjusts.length, adjusts);
 });
 
+test('a video that takes half a minute to load only delays the other', async () => {
+  for (const side of ['host', 'guest']) {
+    const p = party({playing: true});
+    await p.advance(2000);
+    p[side].buffer(30000);
+    await p.advance(25000);
+    assert.ok(!p.host.playing && !p.guest.playing);
+    assert.notEqual(p.host.engine.status().mode, 'stopped');
+    await p.advance(15000);
+    aligned(p, true);
+    assert.ok(p.host.read().position < 33, 'nobody skips ahead');
+  }
+});
+
 test('seek timeout, play rejection, content mismatch and disconnect stop both sides', async () => {
   for (const failure of ['timeout','blocked','disconnect','mismatch']) {
     const p = party({guestContent: failure === 'mismatch' ? 'other' : 'movie'});
     await p.advance(1000);
-    if (failure === 'timeout') p.guest.buffer(30000);
+    if (failure === 'timeout') p.guest.buffer(90000);
     if (failure === 'blocked') p.guest.blocked = true;
     if (failure !== 'mismatch') p.host.user('play');
     await p.advance(200);
     if (failure === 'disconnect') p.disconnect();
-    await p.advance(15000);
+    await p.advance(failure === 'timeout' ? 65000 : 15000);
     for (const player of [p.host,p.guest]) {
       assert.equal(player.engine.status().mode, 'stopped', failure);
       assert.ok(player.engine.status().error);
@@ -199,7 +213,7 @@ test('an endless ad, unknown player state or disconnect during an ad stops witho
     else p.guest.ad(1e7);
     await p.advance(5000);
     if (failure === 'disconnect') p.disconnect();
-    await p.advance(failure === 'endless' ? 620000 : 20000);
+    await p.advance(failure === 'endless' ? 680000 : 70000);
     assert.equal(p.guest.engine.status().mode, 'stopped', failure);
     assert.equal(p.host.engine.status().mode, 'stopped', failure);
     assert.equal(p.host.playing, false);
