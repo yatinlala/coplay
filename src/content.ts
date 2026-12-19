@@ -1,4 +1,7 @@
 import { Peer } from './transport/peer';
+import { peacockPlayer } from './adapters/peacock-player';
+import { synchronize } from './sync/engine';
+import type { Clock } from './sync/contracts';
 import { decode } from './transport/bundle';
 import { peacock as player } from './adapters/peacock';
 import { diagnostics } from './diagnostics';
@@ -7,10 +10,52 @@ const probe = diagnostics(player);
 export type Status = ReturnType<typeof probe.status>;
 export type Action = 'status' | 'start' | 'stop' | 'export' | 'play' | 'pause' | 'seek';
 
-export type PairAction = { action: 'inspect' | 'disconnect' }
+export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' }
   | { action: 'create' | 'join'; localOnly: boolean; text: string }
   | { action: 'accept'; text: string };
 let peer: Peer | undefined;
+let engine: ReturnType<typeof synchronize> | undefined;
+let adapter: Awaited<ReturnType<typeof peacockPlayer>> | undefined;
+let starting = false;
+let syncError = '';
+
+const clock: Clock = {
+  now: () => performance.now(),
+  after(ms, callback) {
+    const timer = setTimeout(callback, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+async function startSync(current: Peer, role: 'host' | 'guest') {
+  if (starting || (engine && engine.status().mode !== 'stopped')) return;
+  starting = true;
+  syncError = '';
+  engine = undefined;
+  adapter?.close();
+  adapter = undefined;
+  try {
+    const next = await peacockPlayer();
+    if (current.status().phase !== 'connected') return next.close();
+    adapter = next;
+    engine = synchronize(role, next, current.transport(), clock);
+  } catch (error) {
+    syncError = (error as Error).message;
+  } finally {
+    starting = false;
+  }
+}
+
+function pairStatus() {
+  const sync = engine?.status();
+  return {
+    ...(peer?.status() ?? {phase: 'idle' as const}),
+    ad: sync?.localAd ? 'local' : sync?.peerAd ? 'peer' : '',
+    sync: starting ? 'starting' : sync?.mode ?? 'stopped',
+    syncError: sync?.error || syncError,
+  };
+}
+export type PairStatus = ReturnType<typeof pairStatus>;
 
 async function pairing(request: PairAction) {
   switch (request.action) {
@@ -22,6 +67,9 @@ async function pairing(request: PairAction) {
       if (peer && peer.status().phase !== 'closed') throw new Error('Already pairing');
       const next = new Peer(request.localOnly);
       peer = next;
+      engine = undefined;
+      syncError = '';
+      next.onsync = () => void startSync(next, invite ? 'guest' : 'host');
       next.start(invite).catch(error => next.close(error.message));
       break;
     }
@@ -29,9 +77,15 @@ async function pairing(request: PairAction) {
       if (!peer) throw new Error('No active invitation');
       await peer.accept(request.text);
       break;
+    case 'sync':
+      if (peer?.status().phase !== 'connected') throw new Error('Not connected');
+      engine?.close();
+      peer.requestSync();
+      peer.onsync?.();
+      break;
     default: throw new Error('Unknown pairing request');
   }
-  return peer?.status() ?? {phase: 'idle'};
+  return pairStatus();
 }
 
 async function handle(action: Action | PairAction) {

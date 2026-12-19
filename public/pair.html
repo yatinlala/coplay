@@ -15,7 +15,7 @@
   #error { color:#ffb8a9 }
 </style>
 <h1>Finger / Direct pairing</h1>
-<p>Connection test only. Keep the Peacock tab open. Playback is not synchronized yet.</p>
+<p>Both open the same Peacock video, then pair. Keep the Peacock tab open. If one of you gets an ad, the other waits and you restart together.</p>
 <main>
   <h2 id="status">Checking player tab…</h2>
   <section id="start" hidden>
@@ -30,6 +30,10 @@
     <p><label id="prompt" for="input"></label></p>
     <textarea id="input" spellcheck="false" rows="3" maxlength="48000" placeholder="FINGER1:…"></textarea>
     <button id="submit">Join</button>
+  </section>
+  <section id="party" hidden>
+    <p id="sync"></p>
+    <button id="resync">Resync</button>
   </section>
   <p id="detail"></p>
   <p id="error" role="alert"></p>

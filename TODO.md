@@ -38,8 +38,13 @@ wait for a supported device; phase 2 is independent of them.
       Windows Chrome. At seeked, content 975/965 → raw 1035.060/1025.060.
       UI ticked +1 s during each 1.2 s paused interval, raw stayed fixed.
       Do not use slider alone for drift, or auto-play to fix UI. See HANDOFF.md.
-- [ ] Wire content-time seeking into the Peacock Player and validate from the
-      installed extension, including when paused, playing and across a break.
+- [x] Peacock Player (`src/adapters/peacock-player.ts`), live in an isolated
+      world: subsecond seeks paused, playing (<1 s correction) and across the watched
+      break landed within 0.02 s in 70–381 ms; no false user intents.
+- [x] Installed extension, two live Peacock windows on one machine and account
+      (`scripts/peacock-party.js`): play, pause and seek from either side, gap
+      at most 79 ms in 11 readings. Scripted controls, no ads, local ICE only.
+- [ ] Repeat with real clicks on native controls, two accounts, two networks.
 - [ ] Check standalone buffering outside of seeks.
 - [ ] Verify raw time vs content position, element replacement, seek persistence,
       countdown/spinner reliability and whether any internal API is needed.
@@ -86,6 +91,8 @@ wait for a supported device; phase 2 is independent of them.
 
 - [ ] Register service adapters by URL. Keep selectors and service-specific
       time mapping out of the engine. Guard against mismatched content.
+- [x] Content script runs the engine over the pairing channel. Two packaged
+      profiles sync on a fake Peacock page with different ad offsets.
 - [ ] Tab content runtime owns connection and engine. Disposable popup and
       tab-bound pairing page show status, autoplay errors, resync and disconnect.
 - [ ] Test the packaged extension in two profiles and live Peacock on two networks.

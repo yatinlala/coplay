@@ -2,8 +2,10 @@
 
 See [HANDOFF.md](HANDOFF.md) for live test automation and project status.
 
-A planned direct, two-person watch party extension. **Current build: Peacock
-diagnostics and direct WebRTC pairing.** Playback is not synchronized yet. See [TODO.md](TODO.md).
+A direct, two-person watch party extension for Peacock. Open the same video on
+both sides, pair, and play, pause and seek from either. Sync stops at ads; press
+**Resync** once both are back in the show. Not yet tested with two live Peacock
+players. See [TODO.md](TODO.md).
 
 ## Try the probe on Windows or macOS
 
@@ -49,13 +51,14 @@ secret and potentially IP addresses. Only exchange codes in an authenticated
 private chat. The handshake checks possession of the codes, not the identity of
 the person sending them. Google STUN (`stun.l.google.com:19302`) sees network
 addresses during discovery unless local mode is selected. The encrypted data
-channel currently carries just the handshake and round-trip probes. No pairing
+channel carries the handshake, round-trip probes, and sync messages (playback
+position, controls and the video's URL path). No pairing
 codes or addresses are included in the player trace.
 
 ## Run the synchronization simulations
 
 `npm run test:sync` runs the isolated engine with Node 24. No browser, account,
-network, or live player is involved. It is **not yet connected to the extension**.
+network, or live player is involved. The extension runs the same engine.
 
 `src/sync/contracts.ts` defines the player, clock and transport boundaries.
 The host orders commands from either participant. Players prepare at a shared

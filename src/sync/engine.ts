@@ -4,6 +4,10 @@ import { Timing } from './timing.ts';
 
 const tolerance = 0.15;
 const timeout = 12000;
+const adTimeout = 600000;
+// Both players usually reach the same break a moment apart. Let the later one
+// play into it, so the ads run together instead of one after the other.
+const adGrace = 2000;
 type Mode = 'calibrating' | 'waiting' | 'preparing' | 'scheduled' | 'playing' | 'paused' | 'stopped';
 
 export function synchronize(role: 'host' | 'guest', player: Player, link: Transport, clock: Clock) {
@@ -18,6 +22,11 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let desired = initial.playing;
   let calibrated = false;
   let localReady = false;
+  let localAd = false;
+  let peerAd = false;
+  let adDeadline = 0;
+  let placed = false;
+  let graceEnd: number | undefined;
   let guestReady = false;
   let lead = 300;
   let deadline = clock.now() + timeout;
@@ -49,8 +58,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   function safe() {
     if (mode === 'stopped') return false;
     const state = player.read();
-    if (state.phase === 'content' && state.contentId === initial.contentId) return true;
-    stop('Content changed or unavailable');
+    if (state.contentId === initial.contentId) return true;
+    stop('Content changed');
     return false;
   }
 
@@ -59,29 +68,65 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     deadline = clock.now() + timeout;
     drift = 0;
     corrected = false;
-    if (player.read().playing) player.pause();
+    const state = player.read();
+    if (state.phase === 'content' && state.playing && !(graceEnd !== undefined && clock.now() < graceEnd)) player.pause();
   }
 
-  function positionAt(position: number) {
-    if (Math.abs(player.read().position - position) > tolerance) player.seek(position);
+  function positionAt(position: number, running: boolean) {
+    const state = player.read();
+    if (state.phase !== 'content') return false;
+    if (Math.abs(state.position - position) > tolerance) player.cue(position, running);
+    else if (state.playing) player.pause();
+    return true;
   }
 
   function pause(position: number) {
+    if (host && (localAd || peerAd)) return prepare(position, false);
+    graceEnd = undefined;
     hold();
     mode = 'paused';
     desired = false;
-    positionAt(position);
+    positionAt(position, false);
     if (host) send({kind: 'pause', rev, position});
   }
 
-  function prepare(position: number, play: boolean) {
-    hold();
+  function prepare(position: number, play: boolean, grace = false) {
+    cancelStart?.();
+    deadline = clock.now() + timeout;
+    drift = 0;
+    corrected = false;
+    graceEnd = grace ? clock.now() + adGrace : undefined;
+    placed = false;
     mode = 'preparing';
     localReady = guestReady = false;
     target = position;
     desired = play;
-    positionAt(target);
-    if (host) send({kind: 'prepare', rev, position, play});
+    place();
+    if (host) send({kind: 'prepare', rev, position, play, grace});
+  }
+
+  function place() {
+    if (placed || (graceEnd !== undefined && clock.now() < graceEnd)) return;
+    // After a grace period just wait: the end of the ad brings a new target.
+    if (graceEnd !== undefined) {
+      const state = player.read();
+      if (state.phase !== 'content') return;
+      if (state.playing) player.pause();
+      placed = true;
+    } else placed = positionAt(target, desired);
+  }
+
+  // Never control a player during its ad. Hold the other one, and restart from
+  // the latest position once each ad ends, so nobody goes back over a break.
+  function adChanged(on: boolean, position: number) {
+    if (on) {
+      adDeadline = clock.now() + adTimeout;
+      localReady = guestReady = false;
+    }
+    if (!host) return;
+    if (mode === 'calibrating') target = Math.max(target, position);
+    else if (!on) { rev++; prepare(Math.max(target, position), desired); }
+    else if (mode !== 'preparing') { rev++; prepare(position, desired, true); }
   }
 
   function schedule(at: number) {
@@ -90,6 +135,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     cancelStart = clock.after(Math.max(0, at - timing.offset - clock.now()), () => {
       if (scheduled !== rev || mode !== 'scheduled' || !safe()) return;
       mode = 'playing';
+      if (player.read().phase !== 'content') return;
       player.play().catch(() => {
         if (scheduled === rev && mode === 'playing') stop('Playback blocked; check autoplay permission');
       });
@@ -98,7 +144,9 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
 
   function command(intent: Intent) {
     rev++;
-    const position = intent.action === 'seek' ? intent.position : player.read().position;
+    const state = player.read();
+    const position = intent.action === 'seek' ? intent.position
+      : state.phase === 'content' && !peerAd ? state.position : target;
     if (intent.action === 'pause') pause(position);
     else prepare(position, intent.action === 'play' || desired);
   }
@@ -107,6 +155,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     if (!safe()) return;
     if (host) command(intent);
     else {
+      graceEnd = undefined;
       hold();
       mode = 'waiting';
       send({kind: 'intent', seq: ++seq, intent});
@@ -118,7 +167,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
         (mode !== 'playing' && mode !== 'paused')) return;
     lastSnapshot = snapshot.at;
     const state = player.read();
-    if (!state.ready) return;
+    if (!state.ready || state.phase !== 'content') return;
     const age = clock.now() + timing.offset - snapshot.at;
     const expected = snapshot.position + (snapshot.playing ? Math.max(0, age) / 1000 : 0);
     const delta = expected - state.position;
@@ -151,9 +200,12 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     catch { return stop('Invalid session, content or message'); }
     const m = packet.message;
     // A host response already in flight must not revive a start the guest cancelled.
-    if (!host && packet.ack < seq && m.kind !== 'pong' && m.kind !== 'stop') return;
+    if (!host && packet.ack < seq && !['pong', 'stop', 'ad'].includes(m.kind)) return;
     switch (m.kind) {
       case 'stop': return stop('Peer stopped', false);
+      case 'ad':
+        peerAd = m.on;
+        return adChanged(m.on, m.position);
       case 'ping': return send({kind: 'pong', t0: m.t0, t1: now, t2: clock.now()});
       case 'pong':
         if (m.t0 !== outstanding) return;
@@ -173,18 +225,18 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
         seq = m.seq;
         return command(m.intent);
       case 'resync':
-        if (m.rev === rev && (mode === 'playing' || mode === 'paused')) {
+        if (m.rev === rev && (mode === 'playing' || mode === 'paused') && player.read().phase === 'content') {
           rev++;
           prepare(player.read().position, desired);
         }
         return;
       case 'ready':
-        if (m.rev === rev && mode === 'preparing') guestReady = true;
+        if (m.rev === rev && mode === 'preparing' && !peerAd) guestReady = true;
         return;
       case 'prepare':
         if (m.rev <= rev) return;
         rev = m.rev;
-        return prepare(m.position, m.play);
+        return prepare(m.position, m.play, m.grace);
       case 'pause':
         if (m.rev < rev || (m.rev === rev && (mode !== 'preparing' || desired))) return;
         rev = m.rev;
@@ -199,8 +251,21 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   function tick() {
     if (!safe()) return;
     const now = clock.now();
+    const ad = player.read().phase === 'ad';
+    if (ad !== localAd) {
+      localAd = ad;
+      const { position } = player.read();
+      send({kind: 'ad', on: ad, position});
+      adChanged(ad, position);
+    }
+    if (mode === 'preparing') {
+      if (ad) placed = false;
+      else place();
+    }
     const state = player.read();
-    if (mode === 'preparing' && calibrated && state.ready && Math.abs(state.position - target) <= tolerance) {
+    const content = state.phase === 'content';
+    if (mode === 'preparing' && calibrated && content && placed && !localAd && !peerAd
+        && state.ready && !state.playing && Math.abs(state.position - target) <= tolerance) {
       if (!host && !localReady) send({kind: 'ready', rev});
       localReady = true;
       if (host && guestReady) {
@@ -210,14 +275,15 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
         } else pause(target);
       }
     }
-    if (mode === 'paused' || (mode === 'playing' && state.ready && state.playing)) deadline = now + timeout;
+    if ((content && (mode === 'paused' || (mode === 'playing' && state.ready && state.playing)))
+        || ((localAd || peerAd) && now < adDeadline)) deadline = now + timeout;
     if (now >= deadline) return stop('Timed out waiting for playback');
     if (now >= nextUpdate) {
       nextUpdate = now + 2000;
       if (!host) {
         outstanding = now;
         send({kind: 'ping', t0: now});
-      } else if ((mode === 'playing' && state.ready && state.playing) || mode === 'paused') {
+      } else if (content && ((mode === 'playing' && state.ready && state.playing) || mode === 'paused')) {
         send({kind: 'snapshot', rev, at: now, position: state.position, playing: mode === 'playing'});
       }
     }
@@ -228,7 +294,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   const unlisten = player.onIntent(local);
   if (safe()) { hold(); tick(); }
   return {
-    status: () => ({mode, rev, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
+    status: () => ({mode, rev, localAd, peerAd, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
     close: () => stop('Closed'),
   };
 }

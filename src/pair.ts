@@ -1,7 +1,6 @@
-import type { PairAction } from './content';
-import type { Peer } from './transport/peer';
+import type { PairAction, PairStatus } from './content';
 
-type Status = ReturnType<Peer['status']> | {phase: 'idle'};
+type Status = PairStatus | {phase: 'idle'};
 const tab = Number(new URL(location.href).searchParams.get('tab'));
 const el = (id: string) => document.getElementById(id)!;
 const input = document.querySelector<HTMLTextAreaElement>('#input')!;
@@ -30,12 +29,24 @@ function render(status: Status) {
     el('submit').textContent = next === 'offer' ? 'Connect' : 'Join';
     el('reset').hidden = next === 'idle';
     el('reset').textContent = next === 'connected' ? 'Disconnect' : next === 'closed' ? 'Start over' : 'Cancel';
-    code.value = status.phase === 'idle' ? '' : status.code;
+    el('party').hidden = next !== 'connected';
+    code.value = 'code' in status ? status.code : '';
+  }
+  if (status.phase === 'connected') {
+    const ad = status.sync === 'stopped' ? '' : status.ad === 'local' ? 'Ad break on your side · sync resumes after it'
+      : status.ad === 'peer' ? 'Waiting for their ad to finish…' : '';
+    el('sync').textContent = [ad || modes[status.sync], status.syncError].filter(Boolean).join(' · ');
   }
   el('detail').textContent = status.phase === 'connected'
     ? `${status.path} · RTT ${status.rtt ?? '…'} ms` : status.phase === 'closed'
     ? status.error : next === 'answer' ? 'Waiting for your friend to connect…' : '';
 }
+
+const modes: Record<string, string> = {
+  starting: 'Reading player…', calibrating: 'Measuring connection…', waiting: 'Waiting for host…',
+  preparing: 'Getting both players ready…', scheduled: 'Starting…', playing: 'In sync · playing',
+  paused: 'In sync · paused', stopped: 'Sync stopped',
+};
 
 let revision = 0;
 let pending = false;
@@ -63,6 +74,7 @@ el('create').onclick = () => send({action: 'create', text: '', localOnly: local.
 el('submit').onclick = () => send(phase === 'offer' ? {action: 'accept', text: input.value}
   : {action: 'join', text: input.value, localOnly: local.checked});
 el('reset').onclick = () => send({action: 'disconnect'});
+el('resync').onclick = () => send({action: 'sync'});
 el('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(code.value);

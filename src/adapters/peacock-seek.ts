@@ -10,7 +10,13 @@ export function seekPeacock(seconds: number) {
     throw new Error('Invalid Peacock content position');
   }
   slider.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
-  slider.valueAsNumber = Math.round(seconds);
+  const target = Math.round(seconds);
+  // React ignores input events that leave the value unchanged.
+  if (slider.valueAsNumber === target) {
+    slider.valueAsNumber = target > 0 ? target - 1 : 1;
+    slider.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  slider.valueAsNumber = target;
   slider.dispatchEvent(new Event('input', {bubbles: true}));
   slider.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
 }

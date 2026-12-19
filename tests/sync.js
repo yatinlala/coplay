@@ -126,16 +126,81 @@ test('seek timeout, play rejection, content mismatch and disconnect stop both si
   }
 });
 
-test('a change to ads or unknown video never triggers player commands', async () => {
-  for (const phase of ['ad','unknown']) {
+test('ads are never controlled; the other player waits and both resume together', async () => {
+  for (const [hostAd, guestAd, gap] of [[0, 30000, 0], [30000, 0, 0], [60000, 15000, 100], [15000, 90000, 1500], [20000, 20000, 0]]) {
     const p = party({playing: true});
+    await p.advance(3000);
+    const before = p.host.read().position;
+    if (hostAd) p.host.ad(hostAd);
+    await p.advance(gap);
+    if (guestAd) p.guest.ad(guestAd);
+    await p.advance(5000);
+    for (const [player, ad] of [[p.host, hostAd], [p.guest, guestAd]]) {
+      if (!ad) assert.equal(player.playing, false);
+      assert.notEqual(player.engine.status().mode, 'stopped');
+    }
+    await p.advance(Math.max(hostAd, guestAd) + gap);
+    aligned(p, true);
+    assert.ok(p.host.read().position >= before);
+    assert.ok(p.host.read().position < before + 10);
+  }
+});
+
+test('a late break after the shared restart, consecutive ads and a seek into ads recover', async () => {
+  const p = party({playing: true});
+  await p.advance(3000);
+  p.host.ad(15000);
+  await p.advance(15000);
+  p.host.ad(15000); // flickers back to content, then a second ad
+  await p.advance(20000);
+  aligned(p, true);
+  p.guest.breakAt = 100;
+  p.guest.adLength = 30000;
+  p.host.user('seek', 200);
+  await p.advance(5000);
+  assert.equal(p.guest.phase, 'ad');
+  assert.equal(p.host.playing, false);
+  await p.advance(30000);
+  aligned(p, true);
+  assert.ok(p.host.read().position >= 200 && p.host.read().position < 210);
+});
+
+test('controls during an ad apply to both players after it', async () => {
+  for (const user of ['host', 'guest']) {
+    const p = party({playing: true});
+    await p.advance(3000);
+    p.guest.ad(20000);
+    await p.advance(5000);
+    p[user].user('pause');
     await p.advance(1000);
-    const paused = p.guest.pauses.length;
-    p.guest.phase = phase;
-    await p.advance(1000);
-    assert.equal(p.guest.pauses.length, paused);
-    assert.equal(p.guest.engine.status().mode, 'stopped');
+    if (user === 'guest') p.guest.user('play'), await p.advance(300), p.guest.user('pause');
+    await p.advance(20000);
+    aligned(p, false);
+  }
+  const p = party();
+  await p.advance(1500);
+  p.guest.ad(20000);
+  await p.advance(5000);
+  p.host.user('seek', 300);
+  p.host.user('play');
+  await p.advance(20000);
+  aligned(p, true);
+  assert.ok(p.host.read().position >= 300);
+});
+
+test('an endless ad, unknown player state or disconnect during an ad stops without touching it', async () => {
+  for (const failure of ['endless', 'unknown', 'disconnect']) {
+    const p = party({playing: true});
+    await p.advance(3000);
+    if (failure === 'unknown') p.guest.phase = 'unknown';
+    else p.guest.ad(1e7);
+    await p.advance(5000);
+    if (failure === 'disconnect') p.disconnect();
+    await p.advance(failure === 'endless' ? 620000 : 20000);
+    assert.equal(p.guest.engine.status().mode, 'stopped', failure);
+    assert.equal(p.host.engine.status().mode, 'stopped', failure);
     assert.equal(p.host.playing, false);
+    assert.equal(p.guest.playing, true);
   }
 });
 

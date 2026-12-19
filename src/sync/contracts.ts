@@ -9,14 +9,17 @@ export interface Player {
   read(): {
     contentId: string;
     phase: 'content' | 'ad' | 'unknown';
-    position: number;
+    position: number; // during an ad, where the content left off or will land
     playing: boolean;
     ready: boolean; // false during seeking or buffering
   };
-  // Only genuine local controls, never effects of the methods below.
+  // Only genuine local controls, never effects of the methods below. Play and
+  // pause may arrive during an ad. None of the methods may be called in one.
   onIntent(listener: (intent: Intent) => void): () => void;
   pause(): void;
   seek(position: number): void;
+  // Seek and end up paused. If `running`, an ad in the way plays by itself.
+  cue(position: number, running: boolean): void;
   play(): Promise<void>;
 }
 

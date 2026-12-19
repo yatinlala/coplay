@@ -1,3 +1,4 @@
+import type { Transport } from '../sync/contracts.ts';
 import { decode, encode, lifetime, type Bundle } from './bundle';
 
 async function directPath(pc: RTCPeerConnection) {
@@ -29,6 +30,10 @@ export class Peer {
   private path = '';
   private rtt?: number;
   private error = '';
+  private receive?: (text: string) => void;
+  private lost?: () => void;
+  // Connected, or the other side asked to start synchronizing again.
+  onsync?: () => void;
 
   constructor(localOnly: boolean) {
     this.pc = new RTCPeerConnection({
@@ -42,6 +47,23 @@ export class Peer {
 
   status() {
     return {phase: this.phase, code: this.code, path: this.path, rtt: this.rtt, error: this.error};
+  }
+
+  // Engine messages share the channel with the handshake and heartbeat.
+  transport(): Transport {
+    return {
+      session: this.session,
+      send: text => { if (this.phase === 'connected') this.channel!.send(text); },
+      subscribe: (receive, lost) => {
+        this.receive = receive;
+        this.lost = lost;
+        return () => { this.receive = this.lost = undefined; };
+      },
+    };
+  }
+
+  requestSync() {
+    if (this.phase === 'connected') this.channel!.send('sync');
   }
 
   private timeout(ms: number, reason: string) {
@@ -58,6 +80,7 @@ export class Peer {
     clearInterval(this.heartbeat);
     this.pc.close();
     this.finishGathering?.();
+    this.lost?.();
   }
 
   async start(invite?: Bundle) {
@@ -133,9 +156,16 @@ export class Peer {
         this.lastReply = performance.now();
         this.rtt = Math.round(this.lastReply - this.sent);
         this.sent = 0;
-        this.phase = 'connected';
-        this.code = '';
-        clearTimeout(this.deadline);
+        if (this.phase !== 'connected') {
+          this.phase = 'connected';
+          this.code = '';
+          clearTimeout(this.deadline);
+          this.onsync?.();
+        }
+      } else if (data === 'sync') {
+        if (this.phase === 'connected') this.onsync?.();
+      } else if (typeof data === 'string' && data.startsWith('{')) {
+        this.receive?.(data); // No engine running: drop it.
       } else this.close('Unexpected peer message');
     };
   }

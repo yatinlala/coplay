@@ -37,22 +37,48 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
       since = now;
       Object.assign(player, changes);
     }
+    function assertContent() {
+      if (player.phase !== 'content') throw new Error('Ad or unknown video was controlled');
+    }
     const player = {
       contentId, playing, ready: true, phase: 'content', seekDelay: 100,
       blocked: false, starts: [], seeks: [], pauses: [],
       read() {
         const {contentId, phase, ready, playing} = player;
-        const elapsed = playing && ready ? (now - since) / 1000 : 0;
+        const elapsed = playing && ready && phase === 'content' ? (now - since) / 1000 : 0;
         return {contentId, phase, ready, playing, position: position + elapsed};
       },
       onIntent(fn) { listener = fn; return () => { listener = undefined; }; },
       async play() {
+        assertContent();
         if (player.blocked) throw new Error('Autoplay denied');
         player.starts.push(now);
         update({playing: true});
       },
-      pause() { player.pauses.push(now); update({playing: false}); },
+      pause() { assertContent(); player.pauses.push(now); update({playing: false}); },
+      cue(to, running) {
+        // An unwatched break between here and there plays first, then lands.
+        const from = player.read().position;
+        if (player.breakAt && from < player.breakAt && to >= player.breakAt) {
+          const at = player.breakAt;
+          player.breakAt = undefined;
+          if (!running) throw new Error('Ad would be left paused');
+          update({playing: true});
+          player.ad(player.adLength, to);
+          player.crossed = at;
+          return;
+        }
+        player.pause();
+        player.seek(to);
+      },
+      // Ads run on their own; content resumes playing where it stopped.
+      ad(ms, landing = player.read().position) {
+        update({phase: 'ad'});
+        position = landing;
+        after(ms, () => update({phase: 'content'}));
+      },
       seek(to) {
+        assertContent();
         player.seeks.push(to);
         cancelSeek?.();
         update({ready: false});
