@@ -11,7 +11,7 @@ sharing. Test each behavior before checking it off.
 - [x] Record a bounded opt-in timeline, test controls, export locally.
 - [x] Exercise the built extension with Playwright and generated WebM media.
 - [x] Record native seeks, watched and unwatched breaks, and player replacement.
-      See [Peacock measurements](docs/peacock.md) and [live testing](docs/live-testing.md).
+      See [Peacock measurements](peacock.md) and [live testing](live-testing.md).
 
 ## 2. Prove direct connectivity
 

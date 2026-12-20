@@ -1,13 +1,18 @@
 node_modules/
-dist/
+/build/
+/.local/
 test-results/
 playwright-report/
 finger*.zip
 finger-trace*.json
-local/
-scripts/live/sock
-scripts/live/*.log
-scripts/live/*.json
-scripts/live/*.png
-scripts/live/*.txt
+tests/live/sock
+tests/live/*.log
+tests/live/*.json
+tests/live/*.png
+tests/live/*.txt
 __pycache__/
+
+# Older checkouts may still contain private recordings and live-test output.
+/local/
+/scripts/live/
+/dist/

@@ -1,7 +1,7 @@
 # Testing on live Peacock
 
 The automated tests use a simulated Peacock. Most surprises came from the real one,
-so `scripts/live/` drives real Chrome windows that are signed in to Peacock. These are
+so `tests/live/` drives real Chrome windows that are signed in to Peacock. These are
 development tools for your own machines and account, not part of the extension.
 
 **Remote debugging gives full control of that browser**, not just of Peacock. Keep the
@@ -25,7 +25,8 @@ In a copy of the repo after `npm ci`, with Node 24:
 **Two windows in one browser** (left and right half, tunnelled to port 19223):
 
 ```sh
-cd scripts/live && node daemon.mjs &          # then Allow in Chrome
+cd tests/live
+node daemon.mjs &          # then Allow in Chrome
 { echo 'store.id = "EXTENSION_ID";'; cat reload.js; } | python3 cdp.py
 python3 cdp.py < pair.js                      # pairs without the pairing page
 ```
@@ -33,7 +34,8 @@ python3 cdp.py < pair.js                      # pairs without the pairing page
 **Two browsers**, one per side:
 
 ```sh
-cd scripts/live && node daemon.mjs 19223 19224 &
+cd tests/live
+node daemon.mjs 19223 19224 &
 echo "return connect('A')" | python3 cdp.py   # Allow there, then the same for B
 { echo 'store.ids = ["ID_A", "ID_B"];'; cat two.js; } | python3 cdp.py
 { echo 'store.localOnly = false;'; cat pair.js; } | python3 cdp.py

@@ -4,7 +4,7 @@ A direct, two-person watch party extension for Peacock. Each person streams from
 their own account. Either can play, pause or seek and both follow. When one gets
 an ad the other waits, and both continue together afterwards. Tested on live
 Peacock between two computers on one network, and on two simulated home networks;
-not yet across two real ones. See [TODO.md](TODO.md) for the plan and
+not yet across two real ones. See [the project plan](docs/plan.md) and
 [docs/live-testing.md](docs/live-testing.md) for tests on live Peacock.
 
 ## Watch together
@@ -101,6 +101,13 @@ matching player, report that too.
 
 ## Develop on Linux
 
+- `src/` — extension code, including HTML, CSS, icons and the manifest in `static/`.
+- `tests/` — simulations, browser tests, network lab and live Peacock tools.
+- `docs/` — plan, player observations and live testing guide.
+
+`build/` is generated and safe to delete. Keep private traces and saved releases
+in `.local/`, outside the build. Both directories are ignored by Git.
+
 Use Node 24, npm and FFmpeg with libvpx. From the repository root:
 
 ```sh
@@ -110,13 +117,12 @@ npm test
 ```
 
 With system Chromium, skip the browser download and run
-`CHROMIUM=/usr/bin/chromium npm test`. The suite builds `dist/`, intercepts the Peacock URL
+`CHROMIUM=/usr/bin/chromium npm test`. The suite builds `build/extension/`,
+intercepts the Peacock URL
 locally and tests generated video plus host-only WebRTC in two fresh profiles.
 It opens the popup document in a separate tab targeting the fixture; it does
-not log in or test DRM. Screenshots are in `test-results/`.
+not log in or test DRM. Screenshots are in `build/tests/`.
 
-`npm run build` alone creates the unpacked extension. To transfer it:
-
-```sh
-(cd dist && zip -r ../finger-<version>.zip .)
-```
+To build without testing, run `npm run build`. In Chrome’s **Load unpacked**
+chooser, select `build/extension/`. To transfer it, zip the contents of that
+folder with `manifest.json` at the top level.
