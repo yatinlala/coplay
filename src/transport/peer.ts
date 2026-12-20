@@ -1,5 +1,5 @@
 import type { Transport } from '../sync/contracts.ts';
-import { decode, encode, lifetime, type Bundle } from './bundle';
+import { decode, encode, lifetime, type Bundle } from './bundle.ts';
 import { note } from '../diagnostics/report.ts';
 
 // Silence after which the link counts as interrupted, and how long to keep trying.
@@ -32,6 +32,7 @@ export class Peer {
   private heard = 0;
   private away = false;
   private revived = 0;
+  private originalSdp = '';
   private sent = 0;
   private run = 0; // Counts restarts, so messages of an earlier engine are dropped.
   private verified = false;
@@ -46,6 +47,7 @@ export class Peer {
   onsync?: () => void;
   // Messages flow again after an interruption. Nothing was lost, only late.
   onreturn?: () => void;
+  onclose?: () => void;
 
   constructor(localOnly: boolean) {
     this.localOnly = localOnly;
@@ -61,7 +63,7 @@ export class Peer {
       // Once connected, failing only means an outage so far. See revive().
       if (pc.connectionState === 'failed' && this.phase !== 'connected') this.close('No direct path. Check NAT or firewall.');
     };
-    pc.ondatachannel = event => this.attach(event.channel);
+    pc.ondatachannel = event => this.attach(event.channel, true);
     return pc;
   }
 
@@ -105,6 +107,7 @@ export class Peer {
     this.pc.close();
     this.finishGathering?.();
     this.lost?.();
+    this.onclose?.();
   }
 
   async start(invite?: Bundle, tries = 0): Promise<void> {
@@ -114,8 +117,9 @@ export class Peer {
       this.session = invite.session;
       this.remoteSecret = invite.secret;
       await this.pc.setRemoteDescription(invite);
+      this.originalSdp = invite.sdp;
     } else {
-      this.attach(this.pc.createDataChannel('finger-v1'));
+      this.attach(this.pc.createDataChannel('finger-v1'), false);
     }
     await this.pc.setLocalDescription();
     const pc = this.pc;
@@ -159,12 +163,13 @@ export class Peer {
     this.timeout(30000, 'No direct path. Check NAT or firewall.');
     try {
       await this.pc.setRemoteDescription(answer);
+      this.originalSdp = answer.sdp;
     } catch {
       this.close('Invalid answer description');
     }
   }
 
-  private attach(channel: RTCDataChannel) {
+  private attach(channel: RTCDataChannel, guest: boolean) {
     if (this.channel || channel.label !== 'finger-v1' || !channel.ordered ||
         channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
       this.close('Unexpected data channel');
@@ -182,19 +187,30 @@ export class Peer {
       note(`channel: ${(event as RTCErrorEvent).error?.message}`);
       gone();
     };
+    // Chrome can deliver a ping ahead of the first hello even on an ordered
+    // channel. Take turns: host hello, guest hello, host ping, guest pong.
+    // Neither side sends a second message until its first has been answered.
+    const startHeartbeat = () => {
+      this.heartbeat = window.setInterval(() => this.ping(), 2000);
+      void this.ping();
+    };
+    let ready = false;
+    const greet = () => {
+      if (ready && (!guest || this.verified)) channel.send(`hello:${this.session}:${this.remoteSecret}`);
+    };
     channel.onopen = () => {
       if (this.phase === 'closed') return;
       this.timeout(15000, 'Handshake timed out');
-      // The guest's channel can open before its transport may send. Sending then
-      // kills the channel; on a lossy line that was every third connection.
+      // The guest's channel can open before SCTP is ready to send.
       const sctp = this.pc.sctp!;
-      const greet = () => {
+      const check = () => {
         if (sctp.state !== 'connected' || channel.readyState !== 'open') return;
         sctp.onstatechange = null;
-        channel.send(`hello:${this.session}:${this.remoteSecret}`);
+        ready = true;
+        greet();
       };
-      sctp.onstatechange = greet;
-      greet();
+      sctp.onstatechange = check;
+      check();
     };
     channel.onmessage = ({data}) => {
       if (this.phase === 'closed') return;
@@ -202,10 +218,11 @@ export class Peer {
       if (!this.verified) {
         if (data !== `hello:${this.session}:${this.secret}`) return this.close('Wrong session or pairing secret');
         this.verified = true;
-        this.heartbeat = window.setInterval(() => this.ping(), 2000);
-        this.ping();
+        if (guest) greet();
+        else startHeartbeat();
       } else if (data === 'ping') {
         channel.send('pong');
+        if (!this.heartbeat) startHeartbeat();
       } else if (data === 'pong' && this.sent) {
         // A ping sent during an outage says nothing about the connection.
         if (!this.away) this.rtt = Math.round(this.heard - this.sent);
@@ -261,8 +278,8 @@ export class Peer {
   // connection and without new codes. See tests/network.
   private revive() {
     const change = ++this.revived;
-    const {sdp = '', type} = this.pc.remoteDescription ?? {};
-    if (!type) return;
+    // remoteDescription also includes candidates added by previous retries.
+    const sdp = this.originalSdp;
     const usernameFragment = /^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1];
     const sdpMid = /^a=mid:(\S+)/m.exec(sdp)?.[1] ?? '0';
     for (const [, line] of sdp.matchAll(/^a=candidate:(.+?)\r?$/gm)) {

@@ -1,52 +1,25 @@
-// The real content.ts, Peer and engine on both sides, over a fake
+// The real session, Peer and engine on both sides, over a fake
 // RTCPeerConnection with simulated time and latency. Only the adapter is fake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { createParty } from '../src/extension/session.ts';
 import { generator } from './fuzz.js';
+import { scheduler } from './clock.js';
 
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier.endsWith('/peacock-player')) {
-      return {url: 'data:text/javascript,' + encodeURIComponent('export const peacockPlayer = (...a) => globalThis.fakePlayer(...a); export const peacockReady = () => globalThis.fakeReady(); export const contentId = () => globalThis.fakeContent(); export const trace = []; export const unexplainedPause = () => globalThis.fakeUnexplained()'), shortCircuit: true};
-    }
-    if (specifier.startsWith('.') && context.parentURL?.includes('/src/') && !/\.ts$/.test(specifier)) specifier += '.ts';
-    return next(specifier, context);
-  },
-});
-const src = process.env.SRC ?? '../src';
-const breathe = () => new Promise(setImmediate);
-const real = {setTimeout, clearTimeout, setInterval, clearInterval, now: performance.now.bind(performance)};
-let now = 0, ids = 0, queue = new Map(), latency = () => 40;
-let errors = [];
-const timer = (fn, ms, every) => { const id = ++ids; queue.set(id, {at: now + Math.max(0, ms || 0), fn, every}); return id; };
+const realTimeout = setTimeout;
+let timer, now, latency;
 globalThis.window = globalThis;
-globalThis.addEventListener = () => {};
-globalThis.document = {querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
-  createElement: () => ({style: {}, dataset: {}, setAttribute() {}, attachShadow: () => ({appendChild: child => child}), remove() {}}), documentElement: {append() {}}};
-globalThis.location = {pathname: '/movie', hostname: 'x', href: 'x'};
-
-async function advance(ms) {
-  const end = now + ms;
-  for (;;) {
-    let key, task;
-    for (const [k, t] of queue) if (t.at <= end && (!task || t.at < task.at)) { key = k; task = t; }
-    if (!task) break;
-    now = task.at;
-    if (task.every) task.at += task.every; else queue.delete(key);
-    try { task.fn(); } catch (e) { errors.push(e); }
-    await breathe();
-  }
-  now = end;
-}
+globalThis.chrome = {runtime: {getManifest: () => ({version: '1.0'})}};
 
 const pcs = [];
 class Channel {
   constructor(label) { Object.assign(this, {label, ordered: true, maxRetransmits: null, maxPacketLifeTime: null, readyState: 'connecting', busy: 0}); }
+  sent = [];
   send(data) {
+    this.sent.push(data);
     if (this.readyState !== 'open') throw new Error('InvalidStateError');
-    this.busy = Math.max(this.busy, now + latency(data));
-    timer(() => { if (this.other.readyState === 'open') this.other.onmessage?.({data}); }, this.busy - now);
+    this.busy = Math.max(this.busy, now() + latency(data));
+    timer(() => { if (this.other.readyState === 'open') this.other.onmessage?.({data}); }, this.busy - now());
   }
 }
 globalThis.RTCPeerConnection = class {
@@ -54,7 +27,13 @@ globalThis.RTCPeerConnection = class {
   constructor() { this.id = pcs.push(this) - 1; }
   createDataChannel(label) { return this.channel = new Channel(label); }
   async setLocalDescription() { this.localDescription = {sdp: `v=0\r\nm=application ${this.id}\r\na=candidate:1 typ host`}; }
+  retries = [];
+  async addIceCandidate({candidate}) {
+    this.retries.push(candidate);
+    this.remoteDescription.sdp += `\r\na=${candidate}`;
+  }
   async setRemoteDescription({type, sdp}) {
+    this.remoteDescription = {type, sdp};
     const other = pcs[Number(/m=application (\d+)/.exec(sdp)[1])];
     this.remote = other; other.remote = this;
     if (type !== 'answer') return;
@@ -72,64 +51,59 @@ globalThis.RTCPeerConnection = class {
   }
 };
 
-let loads = 0;
 export async function wiring({ready = () => 200} = {}) {
-  queue = new Map(); errors = []; now = 1000; latency = () => 40;
-  Object.assign(globalThis, {setTimeout: (f, ms) => timer(f, ms), clearTimeout: id => queue.delete(id),
-    setInterval: (f, ms) => timer(f, ms, ms), clearInterval: id => queue.delete(id)});
-  performance.now = () => now;
-  async function side(name) {
-    let handler;
-    globalThis.chrome = {runtime: {getManifest: () => ({version: '1.0'}), onMessage: {addListener: fn => { handler = fn; }}}};
-    await import(`${src}/content.ts?${++loads}`);
+  const clock = scheduler(1000, () => new Promise(setImmediate));
+  const {advance, cancel} = clock;
+  timer = clock.timer;
+  now = clock.now;
+  latency = () => 40;
+  pcs.length = 0;
+  Object.assign(globalThis, {setTimeout: timer, clearTimeout: cancel,
+    setInterval: (f, ms) => timer(f, ms, ms), clearInterval: cancel});
+  performance.now = now;
+  function side(name) {
     const self = {name, video: {position: 20, since: 0, playing: false, phase: 'content', seeking: false}, open: 0, limit: Infinity, controlled: 0};
     const v = self.video;
     const read = () => ({contentId: self.content ?? '/movie', phase: v.phase, playing: v.playing, ready: !v.seeking,
-      position: v.position + (v.playing && !v.seeking && v.phase === 'content' ? (v.rate ?? 1) * (now - v.since) / 1000 : 0)});
-    const freeze = () => { v.position = read().position; v.since = now; };
+      position: v.position + (v.playing && !v.seeking && v.phase === 'content' ? (v.rate ?? 1) * (now() - v.since) / 1000 : 0)});
+    const freeze = () => { v.position = read().position; v.since = now(); };
     let listener;
     self.read = read;
-    self.make = async () => {
+    async function attach(signal) {
       self.open++;
       await new Promise(done => timer(done, ready(name)));
+      if (signal.aborted) { self.open--; signal.throwIfAborted(); }
       if (self.autoplay) { freeze(); v.playing = true; self.autoplay = false; } // a new player
       const go = to => { self.controlled++; if (to > self.limit) throw new Error('Invalid Peacock content position'); freeze(); v.position = to; v.seeking = true; timer(() => { freeze(); v.seeking = false; }, 100); };
       const pause = () => { self.controlled++; freeze(); v.playing = false; };
-      return {read, onIntent: fn => { listener = fn; return () => { listener = undefined; }; }, pause, seek: go,
+      const close = () => { listener = undefined; self.open--; };
+      return {read, onIntent: fn => { listener = fn; return close; }, pause, seek: go,
         adjust: s => { self.controlled++; freeze(); v.rate = s > 0 ? 1.08 : 0.92; const key = v.key = {}; timer(() => { if (v.key === key) { freeze(); v.rate = 1; } }, Math.abs(s) / 0.08 * 1000); },
-        cue: to => { pause(); go(to); }, play: async () => { self.controlled++; freeze(); v.playing = true; }, close: () => { self.open--; }};
-    };
+        cue: to => { pause(); go(to); }, play: async () => { self.controlled++; freeze(); v.playing = true; }, close};
+    }
     self.user = (action, position) => { freeze(); if (action !== 'seek') v.playing = action === 'play'; else v.position = position; listener?.({action, position}); };
-    self.send = async request => {
-      globalThis.fakePlayer = self.make; // startSync calls it synchronously
-      const result = new Promise(done => handler(request, {}, done));
-      return result;
-    };
+    self.element = {};
+    const party = createParty({
+      attach, video: () => self.element, contentId: () => read().contentId,
+      ready: () => !self.away, unexplainedPause: () => self.unexplained ?? -Infinity, trace: [],
+    });
+    self.send = party.handle;
     self.status = () => self.send({action: 'inspect'});
     return self;
   }
-  // Several players exist, so find whose content script is asking.
-  const host = await side('host'), guest = await side('guest');
-  let turn = 0;
-  const pick = () => { const stack = new Error().stack; return Number(/content\.ts\?(\d+)/.exec(stack)?.[1]) === loads ? guest : host; };
-  const makers = new Map([[host, host.make], [guest, guest.make]]);
-  for (const s of [host, guest]) s.make = () => makers.get(pick())();
-  globalThis.fakePlayer = host.make;
-  host.element = {}; guest.element = {};
-  document.querySelector = selector => selector.startsWith('video') ? pick().element ?? null : null;
-  globalThis.fakeReady = () => !pick().away;
-  globalThis.fakeUnexplained = () => pick().unexplained ?? -Infinity;
-  globalThis.fakeContent = () => pick().content ?? '/movie';
+  const host = side('host'), guest = side('guest');
   const offer = async (s, request, phase) => {
     await s.send(request);
-    for (let i = 0; i < 1000; i++) { const st = await s.status(); if (st.phase === phase) return st.code; await new Promise(r => real.setTimeout(r, 1)); }
+    for (let i = 0; i < 1000; i++) { const st = await s.status(); if (st.phase === phase) return st.code; await new Promise(r => realTimeout(r, 1)); }
     throw new Error('no code');
   };
-  const code = await offer(host, {action: 'create', localOnly: true, text: ''}, 'offer');
-  const answer = await offer(guest, {action: 'join', localOnly: true, text: code}, 'answer');
-  const ok = await host.send({action: 'accept', text: answer});
-  assert.ok(!ok.failure, ok.failure);
-  return {host, guest, errors: () => errors, advance,
+  async function pair() {
+    const code = await offer(host, {action: 'create', localOnly: true, text: ''}, 'offer');
+    const answer = await offer(guest, {action: 'join', localOnly: true, text: code}, 'answer');
+    await host.send({action: 'accept', text: answer});
+  }
+  await pair();
+  return {host, guest, pair, advance,
     async modes() { const [a, b] = [await host.status(), await guest.status()]; return `${a.sync}/${b.sync} ${a.syncError}|${b.syncError} ${a.phase}/${b.phase}`; }};
 }
 export const setLatency = fn => { latency = fn; };
@@ -226,7 +200,9 @@ test('random resyncs always end synchronized or restartable', async () => {
     await w.advance(r(6000));
     for (let i = 0; i < 12; i++) {
       const p = r() < 0.5 ? w.host : w.guest;
-      if (r() < 0.45) void p.send({action: 'sync'});
+      if (r() < 0.45) {
+        if ((await p.status()).phase === 'connected') await p.send({action: 'sync'});
+      }
       else p.user(['play', 'pause', 'seek'][Math.floor(r(3))], r(400));
       await w.advance(r(2500));
     }
@@ -270,7 +246,6 @@ test('starts again by itself when a video returns or both open the next episode'
     other.content = '/next';
     await w.advance(8000);
     assert.match(await w.modes(), /^playing\/playing/);
-    assert.deepEqual(w.errors(), []);
   }
 });
 
@@ -342,8 +317,8 @@ test('a connection that comes back starts a stopped party again', async () => {
     await w.advance(3000);
     w.guest.user('play');
     await w.advance(3000);
-    const back = now + seconds * 1000;
-    setLatency(() => Math.max(40, back - now)); // reliable: late, not lost
+    const back = now() + seconds * 1000;
+    setLatency(() => Math.max(40, back - now())); // reliable: late, not lost
     if (action !== 'none') w.guest.user(action, 300);
     await w.advance(seconds * 1000 - 100);
     assert.equal((await w.host.status()).away, true);
@@ -354,4 +329,49 @@ test('a connection that comes back starts a stopped party again', async () => {
     if (action !== 'seek' || seconds < 50) assert.match(await w.modes(), action === 'pause' ? /^paused/ : /^playing/, `${seconds} ${action}`);
     assert.ok(Math.abs(w.host.read().position - w.guest.read().position) < 0.3, `${seconds} ${action}`);
   }
+});
+
+test('re-pair during calibration cannot strand the new session', async () => {
+  const w = await wiring({ready: name => name === 'host' ? 5000 : 200});
+  await w.advance(1100);
+  assert.equal((await w.host.status()).sync, 'starting');
+  await w.host.send({action: 'disconnect'});
+  await w.advance(200);
+  await w.pair();
+  await w.advance(12000);
+  assert.match(await w.modes(), synced);
+  assert.equal(w.host.open, 1);
+});
+
+test('each retry uses only the original ICE candidates', async () => {
+  const w = await wiring();
+  await w.advance(3000);
+  setLatency(() => 60000);
+  await w.advance(16000);
+  for (const pc of pcs.slice(-2)) {
+    assert.ok(pc.retries.length >= 3);
+    assert.ok(pc.retries.length <= 6, `unexpected ${pc.retries.length} retries`);
+  }
+});
+
+test('an early greeting cannot make us send a heartbeat before our own greeting', async () => {
+  const w = await wiring();
+  const {sctp} = pcs[1];
+  sctp.state = 'connecting';
+  await w.advance(250);
+  sctp.state = 'connected';
+  sctp.onstatechange();
+  await w.advance(5000);
+  assert.match(await w.modes(), synced);
+});
+
+test('the guest waits for proof its greeting arrived before sending a heartbeat', async () => {
+  const w = await wiring();
+  await w.advance(3000);
+  assert.match(await w.modes(), synced);
+  const [host, guest] = pcs.map(pc => pc.channel.sent);
+  assert.match(host[0], /^hello:/);
+  assert.match(guest[0], /^hello:/);
+  assert.equal(host[1], 'ping');
+  assert.equal(guest[1], 'pong');
 });

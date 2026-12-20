@@ -1,4 +1,4 @@
-import type { State } from './content';
+import type { State } from './session.ts';
 
 const modes: Record<string, string> = {
   starting: 'Waiting for your video · open the same one, outside of ads', calibrating: 'Waiting for the other player…', waiting: 'Waiting for host…',
@@ -7,8 +7,7 @@ const modes: Record<string, string> = {
 };
 
 // One line on what is going on while paired, for the pairing window and the video.
-// Only content.ts may import this: shared code would be split into a file that
-// Chrome doesn't load for content scripts.
+// Keep this in the content bundle. The popup reads the formatted text.
 export function describe(status: State) {
   if (status.phase !== 'connected') return '';
   if ('away' in status && status.away) return 'Connection interrupted · reconnecting by itself…';

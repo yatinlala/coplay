@@ -1,4 +1,4 @@
-import type { PairAction, PairStatus } from './content';
+import type { PairAction, PairStatus } from './extension/session';
 
 type Status = PairStatus | {phase: 'idle'};
 const tab = Number(new URL(location.href).searchParams.get('tab'));
