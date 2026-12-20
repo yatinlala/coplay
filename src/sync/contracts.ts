@@ -10,6 +10,7 @@ export interface Player {
     contentId: string;
     phase: 'content' | 'ad' | 'unknown';
     position: number; // during an ad, where the content left off or will land
+    seekLimit?: number; // last addressable content second when duration is rounded
     playing: boolean;
     ready: boolean; // false during seeking or buffering
   };

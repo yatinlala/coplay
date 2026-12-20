@@ -1,6 +1,6 @@
 import type { Clock, Intent, Player, Transport } from './contracts.ts';
 import { decode, type Message } from './protocol.ts';
-import { Timing } from './timing.ts';
+import { Timing, maxRoundTrip } from './timing.ts';
 
 const tolerance = 0.15;
 // Stricter while paused: an error near the tolerance would be corrected mid-play.
@@ -39,7 +39,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let smooth = clock.now(); // when playback last wasn't stalled
   let nextUpdate = clock.now();
   let lastSnapshot = -Infinity;
-  let outstanding: number | undefined;
+  const outstanding = new Set<number>();
   let drift = 0;
   let corrected = false;
   let heard = false;
@@ -169,8 +169,10 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
 
   function command(intent: Intent) {
     rev++;
-    const position = intent.action === 'seek' ? intent.position
-      : localAd || peerAd ? target : player.read().position;
+    // Choose one reachable destination before either side starts preparing.
+    const state = player.read();
+    const position = intent.action === 'seek' ? Math.min(intent.position, state.seekLimit ?? Infinity)
+      : localAd || peerAd ? target : state.position;
     if (intent.action === 'seek') chosen = true;
     else if (!localAd && !peerAd) chosen = false;
     if (intent.action === 'pause') pause(position);
@@ -246,8 +248,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
         return adChanged(m.on, m.position);
       case 'ping': return send({kind: 'pong', t0: m.t0, t1: now, t2: clock.now()});
       case 'pong':
-        if (m.t0 !== outstanding) return;
-        outstanding = undefined;
+        if (!outstanding.delete(m.t0)) return;
         if (timing.sample(m.t0, m.t1, m.t2, now)) {
           calibrated = true;
           send({kind: 'quality', rtt: timing.rtt, jitter: timing.jitter});
@@ -328,7 +329,10 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     if (now >= nextUpdate) {
       nextUpdate = now + 2000;
       if (!host) {
-        outstanding = now;
+        // A reply can take longer than one sample interval. An initial ping
+        // can also be lost while the other player is still attaching.
+        for (const t of outstanding) if (now - t > maxRoundTrip) outstanding.delete(t);
+        outstanding.add(now);
         send({kind: 'ping', t0: now});
       } else if (content && ((mode === 'playing' && state.ready && state.playing) || mode === 'paused')) {
         send({kind: 'snapshot', rev, at: now, position: state.position, playing: mode === 'playing'});
@@ -341,7 +345,11 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   const unlisten = player.onIntent(intent => guard(() => local(intent)));
   guard(() => { if (safe()) { hold(); tick(); } });
   return {
-    status: () => ({mode, rev, desired, playing: player.read().playing, position: player.read().position, localAd, peerAd, ready: localReady, error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter}),
+    status() {
+      const {playing, position} = player.read();
+      return {mode, rev, desired, playing, position, localAd, peerAd, ready: localReady,
+        error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter};
+    },
     play: () => guard(() => local({action: 'play'})),
     close: () => stop('Closed'),
   };

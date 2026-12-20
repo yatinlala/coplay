@@ -263,3 +263,10 @@ test('rapid interleaved controls converge across 100 repeatable network schedule
     aligned(p, p.host.playing);
   }
 });
+
+test('a pong arriving after the next sampling interval still calibrates the guest', async () => {
+  const p = party({playing: true, latency: 1100});
+  await p.advance(15000);
+  aligned(p, true);
+  assert.equal(p.guest.engine.status().rtt, 2200);
+});

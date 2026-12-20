@@ -1,3 +1,5 @@
+export const maxRoundTrip = 5000;
+
 export class Timing {
   offset = 0; // host minus guest
   rtt = 0;
@@ -6,7 +8,7 @@ export class Timing {
 
   sample(t0: number, t1: number, t2: number, t3: number) {
     const rtt = (t3 - t0) - (t2 - t1);
-    if (rtt < 0 || rtt > 5000) return false;
+    if (rtt < 0 || rtt > maxRoundTrip) return false;
     const offset = ((t1 - t0) + (t2 - t3)) / 2;
     const best = Math.min(...this.samples);
     this.samples.push(rtt);
