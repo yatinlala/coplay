@@ -11,13 +11,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yatinlala/finger.git"
+    "url": "git+https://github.com/yatinlala/coplay.git"
   },
   "type": "module",
   "bugs": {
-    "url": "https://github.com/yatinlala/finger/issues"
+    "url": "https://github.com/yatinlala/coplay/issues"
   },
-  "homepage": "https://github.com/yatinlala/finger#readme",
+  "homepage": "https://github.com/yatinlala/coplay#readme",
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/chrome": "^0.3.10",
