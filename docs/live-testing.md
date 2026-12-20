@@ -58,7 +58,13 @@ python3 long.py NAME 60                       # uninterrupted playback
 - `soak.py` compares positions and, with both windows in one virtual machine
   (`vm.sh`), the pictures while paused. It saves both adapters' traces when something
   looks off. Don't run the browser tests meanwhile: a busy machine stutters.
-- `long.py` needs `store.ep`, a function that opens the episode again.
+- `long.py` observes the paired tabs without controlling playback. Use a new run
+  name each time. Per-sample data and a final summary go to `.local/live/NAME.jsonl`.
+  It checks raw playback and video frame progression independently; content drift
+  is still based on Coplay positions because raw times include different ads.
+  A disconnect, 90 seconds without healthy playback outside ads, a ten-minute
+  ad or no measurable playback fails the run. Only `--recover` enables dismissing
+  errors and reopening an episode via a previously configured `store.ep`.
 - The adapter keeps its last 2000 decisions, times and positions only:
   `return (await store.ask(0, {action: 'trace'})).trace`.
 - Peacock sometimes fails with "Something went wrong" by itself. **Dismiss** brings the
