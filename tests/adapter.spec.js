@@ -1,3 +1,4 @@
+import { executablePath } from './browser';
 import { test as base, expect } from '@playwright/test';
 import { build } from 'vite';
 import { installSim } from './peacock-sim.js';
@@ -5,7 +6,7 @@ import { installSim } from './peacock-sim.js';
 let code;
 const test = base.extend({
   page: async ({playwright}, use) => {
-    const browser = await playwright.chromium.launch({executablePath: process.env.CHROMIUM});
+    const browser = await playwright.chromium.launch({executablePath});
     const page = await browser.newPage();
     page.on('pageerror', e => errors.push(e.message));
     errors.length = 0;
@@ -21,7 +22,7 @@ const test = base.extend({
 const errors = [];
 test.beforeAll(async () => {
   const [{output}] = await build({logLevel: 'error', configFile: false, publicDir: false, build: {
-    write: false, minify: false, lib: {entry: process.env.ADAPTER ?? 'src/adapters/peacock-player.ts', formats: ['iife'], name: 'finger'}}});
+    write: false, minify: false, lib: {entry: process.env.ADAPTER ?? 'src/adapters/peacock/player.ts', formats: ['iife'], name: 'finger'}}});
   const parts = output[0].code.split('.isTrusted');
   if (parts.length < 2) throw new Error('Cannot fake trusted events');
   // Virtual time needs synchronous user gestures, so the fixture marks them.
@@ -36,6 +37,19 @@ function clean(r, {at, within = .3, phase = 'content'} = {}) {
   if (at !== undefined) expect.soft(Math.abs(r.real - at), `at ${r.real}, wanted ${at}`).toBeLessThan(within);
 }
 const lengths = [15, 30.03, 60.06, 90.1];
+
+test('aborting calibration removes the old player before a new attachment', async ({page}) => {
+  const result = await page.evaluate(async () => {
+    const sim = createSim({at: 100.37});
+    const controller = new AbortController();
+    const attaching = finger.peacockPlayer(controller.signal).then(() => 'attached', error => error.name);
+    controller.abort();
+    const count = sim.log.length;
+    await advance(5000);
+    return {result: await attaching, later: sim.log.length - count, violations: sim.violations};
+  });
+  expect(result).toEqual({result: 'AbortError', later: 0, violations: []});
+});
 
 test('calibration: positions, wrong and paused sliders, near 0 and the end', async ({page}) => {
   for (const [at, more] of [[0], [.4], [1.7], [100.37], [597.2], [598.6], [100.5, {startWrong: 17}], [100.5, {startWrong: 21}], [5.5, {startWrong: 17, playing: true}],

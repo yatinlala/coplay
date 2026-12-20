@@ -61,7 +61,7 @@ python3 long.py NAME 60                       # uninterrupted playback
   `return (await store.ask(0, {action: 'trace'})).trace`.
 - Peacock sometimes fails with "Something went wrong" by itself. **Dismiss** brings the
   video back and Finger restarts.
-- `scripts/peacock.js` and `scripts/peacock-party.js` are older, narrower checks.
+- [Player observations](peacock.md) explain how to interpret raw and content positions.
 
 ## Results
 

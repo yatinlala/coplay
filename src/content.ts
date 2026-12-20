@@ -1,4 +1,4 @@
-import { contentId, peacockPlayer, peacockReady, trace, unexplainedPause } from './adapters/peacock-player';
+import { contentId, peacockPlayer, peacockReady, trace, unexplainedPause } from './adapters/peacock/player';
 import { peacock as player } from './adapters/peacock';
 const {video} = player;
 import { diagnostics } from './diagnostics';

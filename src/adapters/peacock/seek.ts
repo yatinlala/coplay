@@ -1,12 +1,13 @@
+import { contentSlider } from './dom.ts';
+
 // Content seconds, not HTMLMediaElement.currentTime. Peacock commits the
 // range input on mouseup. The caller must wait for the video to settle.
 export function seekPeacock(seconds: number) {
-  const slider = document.querySelector<HTMLInputElement>('input[type="range"][data-testid="scrubber-bar"]');
-  const ad = document.querySelector('[data-testid="countdown"]');
-  if (!slider || slider.disabled || ad?.checkVisibility({visibilityProperty: true, opacityProperty: true})) {
+  const slider = contentSlider();
+  if (!slider) {
     throw new Error('Peacock content controls unavailable');
   }
-  if (!Number.isFinite(seconds) || seconds < 0 || !slider.max || seconds > Number(slider.max)) {
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > Number(slider.max)) {
     throw new Error('Invalid Peacock content position');
   }
   slider.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));

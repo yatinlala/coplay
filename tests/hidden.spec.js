@@ -4,14 +4,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { id } from './browser';
+import { id, executablePath } from './browser';
 import { fixture } from './party';
 
 // Playwright keeps every page visible and turns off Chrome's throttling of
 // hidden ones. So start the browser without it and speak its protocol directly.
 async function browser(port) {
   const data = mkdtempSync(join(tmpdir(), 'finger-'));
-  const child = spawn(process.env.CHROMIUM ?? 'chromium', ['--headless=new', '--mute-audio', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0',
+  const child = spawn(executablePath, ['--headless=new', '--mute-audio', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0',
     `--user-data-dir=${data}`, `--disable-extensions-except=${resolve('dist')}`, `--load-extension=${resolve('dist')}`,
     '--ignore-certificate-errors', `--host-resolver-rules=MAP www.peacocktv.com 127.0.0.1:${port}`, '--autoplay-policy=no-user-gesture-required',
     'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});

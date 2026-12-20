@@ -1,6 +1,6 @@
-import type { Intent, Player } from '../sync/contracts.ts';
-import { peacock } from './peacock.ts';
-import { seekPeacock } from './peacock-seek.ts';
+import type { Intent, Player } from '../../sync/contracts.ts';
+import { video as findVideo, countdown, slider, contentSlider } from './dom.ts';
+import { seekPeacock } from './seek.ts';
 
 // What the adapter saw and did lately, for debugging. Times and positions only.
 export const trace: string[] = [];
@@ -26,27 +26,43 @@ export function contentId() {
 
 // Is there content to synchronize, not an ad, a menu or a page still loading?
 export function peacockReady() {
-  const { countdown } = peacock.signals();
-  const slider = document.querySelector<HTMLInputElement>('input[type="range"][data-testid="scrubber-bar"]');
-  return !countdown && !!slider?.max && !slider.disabled && (peacock.video()?.readyState ?? 0) >= HTMLMediaElement.HAVE_FUTURE_DATA;
+  return !!contentSlider() && (findVideo()?.readyState ?? 0) >= HTMLMediaElement.HAVE_FUTURE_DATA;
 }
+
+// A native seek is in whole content seconds. A fine seek is a raw adjustment
+// within the measured segment. Only calibration needs a raw return point.
+type UserSeek = {from?: number; near?: number};
+type Goal = {position: number; at: number} & (
+  | {kind: 'coarse'; pause?: boolean}
+  | {kind: 'fine'; user?: UserSeek}
+  | {kind: 'measure'; back: number; tries: number; user?: UserSeek}
+  | {kind: 'uncertain'; since: number; wait: number; exact: boolean; from?: number; pause?: boolean}
+);
+
+type Ad = {
+  entry: number; began: number; settle: number;
+  landing: boolean; user: boolean; seen: boolean; held: boolean;
+  since?: number; gone?: number; stuck?: number;
+};
 
 // Content position = raw video time - offset. Watched ads stay in raw time, so
 // the offset depends on the segment. The scrubber shows whole seconds, resets to
 // 0 after an ad and was then seen ~17 s wrong for ~19 s. Only trust it when a
 // seek starts: raw time is then exactly the chosen second plus the offset.
-export async function peacockPlayer(): Promise<Player & { close(): void }> {
-  const found = peacock.video();
+export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { close(): void }> {
+  signal?.throwIfAborted();
+  const found = findVideo();
   if (!found || ui() === undefined) throw new Error('Open a Peacock video first, outside of ads');
   const video = found;
+  // The scrubber maximum rounds up (e.g. 599.539 displays as 600).
+  const seekLimit = Math.max(0, Math.floor(Number(slider()!.max)) - 1);
   let offset: number | undefined;
-  let goal: { position: number; coarse: boolean; pause?: boolean; back?: number; tries?: number; at?: number;
-    unsure?: { since: number; wait: number; from?: number; exact?: boolean }; user?: { from?: number; near?: number } } | undefined;
+  let goal: Goal | undefined;
   let playing = !video.paused;
   // From the first sign of an ad until the offset is measured again.
   // `landing`: Peacock itself still has to seek to the target. `user`: to an
   // unknown one. `seen`, `gone`: the countdown appeared, and when it disappeared.
-  let ad: { entry: number; began: number; landing?: boolean; user?: boolean; since?: number; gone?: number; stuck?: number; seen?: boolean; held?: boolean; settle: number } | undefined;
+  let ad: Ad | undefined;
   let picked: { position: number; at: number } | undefined; // not yet followed by a seek
   let pressed = -Infinity;
   let last = 0;
@@ -58,15 +74,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     listener?.(intent);
   };
 
-  function slider() {
-    return document.querySelector<HTMLInputElement>('input[type="range"][data-testid="scrubber-bar"]');
-  }
-
-  function ui() {
-    const input = slider();
-    if (!input || input.disabled || !input.max || peacock.signals().countdown) return undefined;
-    return input.valueAsNumber;
-  }
+  function ui() { return contentSlider()?.valueAsNumber; }
 
   function content() {
     return Math.max(0, offset === undefined ? last : video.currentTime - offset);
@@ -74,8 +82,16 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
 
   // A commanded seek counts as done, or a new command would aim at its halfway point.
   function position() {
-    const commanded = goal?.back === undefined ? goal?.unsure?.from ?? goal?.position : video.paused ? goal.user?.from : undefined;
-    return commanded ?? content();
+    if (!goal) return content();
+    switch (goal.kind) {
+      case 'measure': return video.paused ? goal.user?.from ?? content() : content();
+      case 'uncertain': return goal.from ?? goal.position;
+      default: return goal.position;
+    }
+  }
+
+  function commandedTarget() {
+    return goal?.kind === 'measure' ? undefined : goal?.position;
   }
 
   let restore: ReturnType<typeof setTimeout> | undefined;
@@ -97,7 +113,8 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     normalSpeed();
     last = entry ?? position();
     offset = goal = undefined;
-    ad = {entry: last, began: performance.now(), landing: settle > 300, held: settle === Infinity, settle: Math.min(settle, 5000)};
+    ad = {entry: last, began: performance.now(), landing: settle > 300, user: false, seen: false,
+      held: settle === Infinity, settle: Math.min(settle, 5000)};
   }
 
   // A seek made while playing starts an unwatched ad up to a second before the
@@ -124,13 +141,13 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // Seek to a known second to learn the offset, then return to where we were.
   // Stay clear of a break just passed: landing on its edge replays it silently.
   // But just before a break that lands behind it, so try both.
-  function measure(near: number, back = video.currentTime, tries = 0, user?: { from?: number; near?: number }) {
+  function measure(near: number, back = video.currentTime, tries = 0, user?: UserSeek) {
     normalSpeed();
     const max = Number(slider()!.max);
     const ahead = Math.floor(near) + (ad || tries % 4 === 0 || tries % 4 === 3 ? 3 : 0);
     const target = Math.max(0, ahead < max ? ahead : Math.floor(max) - 2);
     note('measure (target, back)', target, back);
-    goal = {position: target, coarse: true, back, tries, user, at: performance.now()};
+    goal = {kind: 'measure', position: target, back, tries, user, at: performance.now()};
     seekPeacock(target);
   }
 
@@ -139,7 +156,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   // on a new player after an outage. Further back it does load, so go there first.
   let unstuck = 0;
   function stuck() {
-    if (!goal || goal.coarse || !video.seeking || unstuck === 3 || performance.now() - goal.at! < 3000) return false;
+    if (goal?.kind !== 'fine' || !video.seeking || unstuck === 3 || performance.now() - goal.at < 3000) return false;
     for (let i = 0; i < video.buffered.length; i++) {
       const gap = video.buffered.start(i) - video.currentTime;
       if (gap > 0 && gap < 1.5) return ui() !== undefined;
@@ -147,24 +164,23 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     return false;
   }
 
-  function unstick() {
-    const { position: exact, user } = goal!;
+  function unstick(exact: number, user?: UserSeek) {
     const target = Math.max(0, Math.floor(exact) - 4 * ++unstuck);
     note('stuck, going back first (target, back)', target, exact + offset!);
-    goal = {position: target, coarse: true, back: exact + offset!, user: user ?? {from: exact}, at: performance.now()};
+    goal = {kind: 'measure', position: target, tries: 0, back: exact + offset!, user: user ?? {from: exact}, at: performance.now()};
     seekPeacock(target);
   }
 
   function check() {
-    if (peacock.video() !== video) {
+    if (findVideo() !== video) {
       ad = goal = undefined;
       return;
     }
-    if (peacock.signals().countdown) {
+    if (countdown()) {
       if (!ad) {
         // The seek that ran into this ad may not have been announced yet.
-        const commanded = goal && goal.back === undefined ? goal.position : undefined;
-        const unsure = goal?.unsure;
+        const commanded = commandedTarget();
+        const unsure = goal?.kind === 'uncertain' ? goal : undefined;
         enterAd(commanded);
         ad!.landing = commanded !== undefined;
         if (unsure) report(unsure.from);
@@ -175,21 +191,21 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       goal = undefined;
       return;
     }
-    if (stuck()) return unstick();
+    if (goal?.kind === 'fine' && stuck()) return unstick(goal.position, goal.user);
     // The trial seek did nothing, or ran into a break itself and the next one did
     // nothing: this is an ad waiting for play.
-    if (goal?.user?.near !== undefined && video.paused && !video.seeking && performance.now() - goal.at! > 1500) waiting();
+    if (goal && 'user' in goal && goal.user?.near !== undefined && video.paused
+        && !video.seeking && performance.now() - goal.at > 1500) waiting(goal.user);
     const moving = video.paused || video.currentTime !== before;
     if (!video.seeking) before = video.currentTime;
-    if (goal?.unsure) {
-      const { unsure } = goal;
+    if (goal?.kind === 'uncertain') {
       const shown = ui();
       // The scrubber ticks on while paused, so keep an exact target.
-      if (shown !== undefined && !unsure.exact) goal.position = shown;
-      if (video.seeking || shown === undefined) unsure.since = performance.now();
-      else if (performance.now() - unsure.since > unsure.wait) {
+      if (shown !== undefined && !goal.exact) goal.position = shown;
+      if (video.seeking || shown === undefined) goal.since = performance.now();
+      else if (performance.now() - goal.since > goal.wait) {
         if (goal.pause) setPlaying(false);
-        measure(goal.position, video.currentTime, 0, {from: unsure.from, near: goal.position});
+        measure(goal.position, video.currentTime, 0, {from: goal.from, near: goal.position});
       }
       return;
     }
@@ -218,7 +234,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function finish() {
-    const user = goal?.user ?? (ad?.user ? {} : undefined);
+    const user = (goal && 'user' in goal ? goal.user : undefined) ?? (ad?.user ? {} : undefined);
     goal = ad = undefined;
     unstuck = 0;
     if (user) report(user.from);
@@ -235,13 +251,13 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   function doubt(shown: number, from?: number, pause?: boolean, exact = false) {
     const wait = video.paused ? 400 : Math.max(1500, suspect(shown));
     offset ??= video.currentTime - shown;
-    goal = {position: shown, coarse: true, pause, at: performance.now(), unsure: {since: performance.now(), wait, from, exact}};
+    const now = performance.now();
+    goal = {kind: 'uncertain', position: shown, pause, at: now, since: now, wait, from, exact};
   }
 
   // While paused an ad may wait without a countdown, ignoring all but play. The
   // scrubber is already on the target, so only a trial seek can tell.
-  function waiting() {
-    const { from, near } = goal!.user!;
+  function waiting({from, near}: UserSeek) {
     enterAd(from ?? near, Infinity);
     report(from);
   }
@@ -261,25 +277,25 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     const second = Math.min(Math.floor(target), Math.floor(Number(slider()!.max)));
     picked = undefined;
     note('coarse', target);
-    goal = {position: target, coarse: true, pause, at: performance.now()};
+    goal = {kind: 'coarse', position: target, pause, at: performance.now()};
     seekPeacock(second);
   }
 
-  function fine(target: number, user?: { from?: number }) {
+  function fine(target: number, user?: UserSeek) {
     normalSpeed();
     const raw = Math.min(target + offset!, video.duration);
     note('fine (target, raw)', target, raw);
     picked = undefined;
-    goal = {position: raw - offset!, coarse: false, user, at: performance.now()};
+    goal = {kind: 'fine', position: raw - offset!, user, at: performance.now()};
     video.currentTime = raw;
   }
 
   function near(target: number) {
-    return offset !== undefined && !goal?.coarse && Math.abs(target - content()) < 1;
+    return offset !== undefined && (!goal || goal.kind === 'fine') && Math.abs(target - content()) < 1;
   }
 
   function onSeeking() {
-    const was = goal ? (goal.unsure ? 'doubt' : goal.back !== undefined ? 'measure' : goal.coarse ? 'coarse' : 'fine') : ad ? 'ad' : '-';
+    const was = goal?.kind ?? (ad ? 'ad' : '-');
     note(`seeking, was ${was} (raw, slider, offset, before, goal)`, video.currentTime, ui(), offset, before, goal?.position);
     handleSeek();
     before = video.currentTime;
@@ -288,10 +304,10 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   function handleSeek() {
     const now = performance.now();
     const chosen = picked && now - picked.at < 1500 ? picked.position : undefined;
-    if (peacock.signals().countdown) {
+    if (countdown()) {
       // Crossing an unwatched break: the ad starts now, the target follows it.
       if (ad && now - ad.began > 1000 && chosen === undefined) return;
-      const commanded = goal && goal.back === undefined ? goal.position : undefined;
+      const commanded = commandedTarget();
       if (!ad || chosen !== undefined) enterAd(chosen ?? commanded);
       else if (ad.landing) return;
       picked = undefined;
@@ -305,23 +321,25 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       if (ad) ad.landing = false;
       return;
     }
-    if (goal?.unsure && chosen === undefined) {
-      goal.unsure.since = now;
+    if (goal?.kind === 'uncertain' && chosen === undefined) {
+      goal.since = now;
       return;
     }
-    if (goal && !goal.coarse && chosen === undefined && Math.abs(video.currentTime - goal.position - offset!) < 0.5) return;
-    if (goal?.coarse && chosen === undefined && Math.abs(shown - Math.floor(goal.position)) < 1.5) {
-      if (goal.back === undefined && pressed > goal.at! - 300 && unfamiliar(Math.floor(goal.position))) {
-        return doubt(shown, goal.position, goal.pause);
+    if (goal?.kind === 'fine' && chosen === undefined && Math.abs(video.currentTime - goal.position - offset!) < 0.5) return;
+    if ((goal?.kind === 'coarse' || goal?.kind === 'measure') && chosen === undefined
+        && Math.abs(shown - Math.floor(goal.position)) < 1.5) {
+      const second = Math.floor(goal.position);
+      if (goal.kind === 'coarse') {
+        if (pressed > goal.at - 300 && unfamiliar(second)) return doubt(shown, goal.position, goal.pause);
+        const wait = suspect(second);
+        if (wait) return enterAd(goal.position, wait);
+        if (video.paused && unknown(video.currentTime - second)) return doubt(second, goal.position, goal.pause, true);
+      } else if (goal.user?.near !== undefined && !goal.tries && video.paused
+          && Math.abs(video.currentTime - goal.back) < 0.5) {
+        return waiting(goal.user);
       }
-      if (goal.user?.near !== undefined && !goal.tries && video.paused && Math.abs(video.currentTime - goal.back!) < 0.5) return waiting();
-      const wait = goal.back === undefined ? suspect(Math.floor(goal.position)) : 0;
-      if (wait) return enterAd(goal.position, wait);
-      if (goal.back === undefined && video.paused && unknown(video.currentTime - Math.floor(goal.position))) {
-        return doubt(Math.floor(goal.position), goal.position, goal.pause, true);
-      }
-      setOffset(video.currentTime - Math.floor(goal.position));
-      if (goal.pause) setPlaying(false);
+      setOffset(video.currentTime - second);
+      if (goal.kind === 'coarse' && goal.pause) setPlaying(false);
       return;
     }
     // The player hops over stalls by itself. Nothing changes: raw time still counts.
@@ -365,17 +383,21 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   }
 
   function onSeeked() {
-    if (peacock.signals().countdown) return check();
-    if (!goal || goal.unsure || video.seeking || offset === undefined) return;
-    const { coarse, position: target, back, tries = 0, user } = goal;
-    if (!coarse) return finish();
-    let resume = back === undefined ? target : back - offset;
-    // Back to the exact target of a command, not just its whole second.
-    if (user?.from !== undefined && video.paused && Math.abs(resume - user.from) < 1.5) resume = user.from;
-    // A break lies in between, or the scrubber was wrong. Measure closer by.
-    if (back !== undefined && Math.abs(resume - target) > 5) {
-      if (tries === 5) return finish();
-      if (ui() !== undefined) return measure(resume, back, tries + 1, user);
+    if (countdown()) return check();
+    if (!goal || goal.kind === 'uncertain' || video.seeking || offset === undefined) return;
+    if (goal.kind === 'fine') return finish();
+    let resume = goal.position;
+    let user: UserSeek | undefined;
+    if (goal.kind === 'measure') {
+      const {back, tries} = goal;
+      user = goal.user;
+      resume = back - offset;
+      if (user?.from !== undefined && video.paused && Math.abs(resume - user.from) < 1.5) resume = user.from;
+      // A break lies in between, or the scrubber was wrong. Measure closer by.
+      if (Math.abs(resume - goal.position) > 5) {
+        if (tries === 5) return finish();
+        if (ui() !== undefined) return measure(resume, back, tries + 1, user);
+      }
     }
     if (Math.abs(resume - content()) > 0.05) fine(resume, user);
     else finish();
@@ -416,10 +438,12 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     for (const [target, type, handler] of bindings) target.removeEventListener(type, handler, true);
   }
 
+  signal?.addEventListener('abort', close, {once: true});
   try {
     // Just after an ad the scrubber shows 0 for a moment.
     for (let i = 0; i < 60 && ui() === 0 && video.currentTime > 2; i++) {
       await new Promise(resolve => setTimeout(resolve, 50));
+      signal?.throwIfAborted();
     }
     if (ad || ui() === undefined) throw new Error('Wait for the ad to finish, then resync');
     measure(ui()!);
@@ -428,21 +452,25 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       if (ad) throw new Error('Wait for the ad to finish, then resync');
       if (performance.now() > deadline) throw new Error('Peacock did not respond to a seek');
       await new Promise(resolve => setTimeout(resolve, 50));
+      signal?.throwIfAborted();
     }
   } catch (error) {
-    close();
+    if (!signal?.aborted) close();
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', close);
   }
 
   return {
-    read: () => ({
-      contentId: contentId(),
-      phase: peacock.video() !== video ? 'unknown' : ad || peacock.signals().countdown ? 'ad'
-        : ui() === undefined || offset === undefined ? 'unknown' : 'content',
-      position: position(),
-      playing: !video.paused,
-      ready: !goal && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA,
-    }),
+    read() {
+      const input = slider();
+      const phase = findVideo() !== video ? 'unknown' : ad || countdown() ? 'ad'
+        : !input?.max || input.disabled || offset === undefined ? 'unknown' : 'content';
+      return {
+        contentId: contentId(), seekLimit, phase, position: position(), playing: !video.paused,
+        ready: !goal && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA,
+      };
+    },
     onIntent(next) {
       listener = next;
       return close; // The engine is done with this player: leave it alone.
