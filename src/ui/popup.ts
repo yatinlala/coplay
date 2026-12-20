@@ -45,7 +45,7 @@ async function init() {
   async function send(request: Action | PairAction) {
     const reply = await chrome.tabs.sendMessage(tab.id!, request);
     if (reply.failure) throw new Error(reply.failure);
-    if (request === 'export') download('finger-trace.json', reply.trace);
+    if (request === 'export') download('coplay-trace.json', reply.trace);
     else if (typeof request === 'string') renderProbe(reply);
     else render(reply);
   }

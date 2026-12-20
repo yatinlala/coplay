@@ -1,4 +1,4 @@
-const prefix = 'FINGER1:';
+const prefix = 'COPLAY1:';
 const maxBytes = 32768;
 export const lifetime = 10 * 60_000;
 
@@ -40,7 +40,7 @@ async function unpack(text: string) {
 export async function decode(text: string, type: Bundle['type']): Promise<Bundle> {
   if (typeof text !== 'string' || text.length > 48000) throw new Error('Invalid pairing code size');
   text = text.trim();
-  if (!text.startsWith(prefix)) throw new Error('Expected a FINGER1 pairing code');
+  if (!text.startsWith(prefix)) throw new Error('Expected a COPLAY1 pairing code');
   let data;
   try {
     data = await unpack(text.slice(prefix.length));
@@ -50,7 +50,7 @@ export async function decode(text: string, type: Bundle['type']): Promise<Bundle
   const own = chrome.runtime.getManifest().version;
   if (data?.version !== own) {
     const theirs = typeof data?.version === 'string' && /^[\d.]{1,20}$/.test(data.version) ? data.version : 'an older version';
-    throw new Error(`You have Finger ${own}, they have ${theirs}. Install the same version on both and reload Peacock.`);
+    throw new Error(`You have Coplay ${own}, they have ${theirs}. Install the same version on both and reload Peacock.`);
   }
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
   if (!data || typeof data.session !== 'string' || !uuid.test(data.session) ||

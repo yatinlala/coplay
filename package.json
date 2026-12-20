@@ -1,6 +1,6 @@
 {
-  "name": "finger",
-  "version": "0.5.3",
+  "name": "coplay",
+  "version": "0.5.4",
   "description": "",
   "scripts": {
     "test": "npm run typecheck && npm run test:sync && npm run build && playwright test --output .local/test-results/browser tests/*.spec.js",

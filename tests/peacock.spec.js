@@ -7,9 +7,9 @@ test.use({launchOptions: {executablePath}});
 test('Peacock seeks use content seconds and commit on mouseup', async ({page}) => {
   // page.evaluate serializes a function without its imported DOM helpers.
   const [{output}] = await build({configFile: false, logLevel: 'error', build: {
-    write: false, lib: {entry: 'src/adapters/peacock/seek.ts', formats: ['iife'], name: 'finger'},
+    write: false, lib: {entry: 'src/adapters/peacock/seek.ts', formats: ['iife'], name: 'coplay'},
   }});
-  const seek = seconds => page.evaluate(value => finger.seekPeacock(value), seconds);
+  const seek = seconds => page.evaluate(value => coplay.seekPeacock(value), seconds);
   await page.setContent(`
     <input data-testid="scrubber-bar" type="range" max="3543" value="965">
     <div data-testid="countdown" hidden>Ad</div>

@@ -122,14 +122,14 @@ for (const [name, adA, adB] of [['host', 5, 1000], ['guest', 1000, 5], ['both', 
       if (name !== 'both') {
         const [waiting] = name === 'host' ? [guest] : [host];
         await expect(waiting.pair.locator('#sync')).toHaveText(/Waiting for their ad/, {timeout: 20000});
-        await expect(waiting.page.locator('[data-finger]')).toContainText('Waiting for their ad');
+        await expect(waiting.page.locator('[data-coplay]')).toContainText('Waiting for their ad');
         await expect.poll(() => waiting.page.evaluate(() => document.querySelector('video').paused)).toBe(true);
       } else {
         await expect(host.pair.locator('#sync')).toHaveText(/Ad break/, {timeout: 20000});
         await expect(guest.pair.locator('#sync')).toHaveText(/Ad break/, {timeout: 3000});
       }
       await synced(sides, 'In sync · playing');
-      for (const side of sides) await expect(side.page.locator('[data-finger]')).toHaveCount(0, {timeout: 6000});
+      for (const side of sides) await expect(side.page.locator('[data-coplay]')).toHaveCount(0, {timeout: 6000});
       await host.page.waitForTimeout(3000);
       await synced(sides, 'In sync · playing');
       expect(await apart(host, guest, adA, adB)).toBeLessThan(0.3);

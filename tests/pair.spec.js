@@ -5,7 +5,7 @@ import { profile, openPopup } from './browser';
 
 function change(code, fields) {
   const data = JSON.parse(inflateSync(Buffer.from(code.slice(8), 'base64url')));
-  return 'FINGER1:' + deflateSync(JSON.stringify({...data, ...fields})).toString('base64url');
+  return 'COPLAY1:' + deflateSync(JSON.stringify({...data, ...fields})).toString('base64url');
 }
 
 async function reject(ui, code, message) {
@@ -36,6 +36,7 @@ test('direct pairing in two independent profiles survives closing the pairing UI
     await host.click('#create');
     await expect(host.locator('#status')).toHaveText('Invitation ready');
     const offer = await host.inputValue('#code');
+    expect(offer).toMatch(/^COPLAY1:/);
     await host.click('#copy');
     await expect(host.locator('#copy')).toHaveText('Copied');
     await reject(guest, offer.slice(0, -10), 'incomplete');
@@ -64,7 +65,7 @@ test('direct pairing in two independent profiles survives closing the pairing UI
     const saved = JSON.parse(text);
     expect(saved.events.join()).toContain('connected');
     expect(saved.state.phase).toBe('connected');
-    expect(text).not.toMatch(/FINGER1|candidate|\.local|https?:|[0-9a-f]{8}-[0-9a-f]{4}-|(\d{1,3}\.){3}\d/i);
+    expect(text).not.toMatch(/COPLAY1|candidate|\.local|https?:|[0-9a-f]{8}-[0-9a-f]{4}-|(\d{1,3}\.){3}\d/i);
     const url = guest.url();
     await guest.close();
     const reopened = await b.newPage();

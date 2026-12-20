@@ -88,7 +88,7 @@ for (const [name, [cut, mend]] of Object.entries(cuts)) for (const seconds of (p
       await host.page.waitForTimeout(seconds * 1000);
       if (seconds > 12) {
         expect(await states([host, guest])).toEqual(['Reconnecting…', 'Reconnecting…']);
-        for (const side of [host, guest]) await expect(side.page.locator('[data-finger]')).toContainText('reconnecting by itself');
+        for (const side of [host, guest]) await expect(side.page.locator('[data-coplay]')).toContainText('reconnecting by itself');
       }
       sh(mend);
       const start = Date.now();

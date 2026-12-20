@@ -1,4 +1,4 @@
-# Finger
+# Coplay
 
 A direct, two-person watch party extension for Peacock. Each person streams from
 their own account. Either can play, pause or seek and both follow. When one gets
@@ -9,32 +9,32 @@ not yet across two real ones. See [the project plan](docs/plan.md) and
 
 ## Watch together
 
-Both people need the **same version** of Finger and their own Peacock login.
+Both people need the **same version** of Coplay and their own Peacock login.
 
-1. Unzip `finger-<version>.zip`. Open `chrome://extensions`, enable Developer
+1. Unzip `coplay-<version>.zip`. Open `chrome://extensions`, enable Developer
    mode, click **Load unpacked** and pick the folder containing `manifest.json`.
-   Remove any older copy of Finger. Reload Peacock if it was already open.
-2. Both open the same episode. In Finger, one chooses **Create party** and
+   Remove any older copy of Coplay (formerly Finger). Reload open Peacock tabs.
+2. Both open the same episode. In Coplay, one chooses **Create party** and
    the other **Join party**.
 3. The host clicks **Create invitation**, then **Copy code**, and sends it privately.
    The other pastes it, clicks **Join** and sends the answer back. The first
    pastes the answer and clicks **Connect**. Leave **Local test only** unchecked.
-4. Use Peacock's own controls. Finger shows a line over the video while it waits
+4. Use Peacock's own controls. Coplay shows a line over the video while it waits
    for something. Closing the pairing window doesn't end the party, but reloading
    or closing the Peacock tab does, and so does closing the laptop's lid.
 
 Good to know:
 
-- If the connection drops, both keep playing and Finger reconnects by itself for
+- If the connection drops, both keep playing and Coplay reconnects by itself for
   up to ten minutes. Controls used meanwhile apply once it's back. Moving to
   another network, or a new address from the provider, needs new codes.
 - With Peacock's tab in the background syncing goes on, but resuming may start a
   second or two late there before it catches up.
-- Finger never touches ads. If you seek past a break while paused, Peacock may
+- Coplay never touches ads. If you seek past a break while paused, Peacock may
   wait at the ad, sometimes without showing it: press play.
 - If a video has to load, the other waits for up to a minute. After a longer
   outage or when you both go to the next episode, syncing starts again by itself.
-  Open Finger to **Resync** or **Disconnect**.
+  Open Coplay to **Resync** or **Disconnect**.
 - If Peacock shows "Something went wrong", press its **Dismiss** button. Syncing
   starts again by itself. If that leads to the episode list, open the episode
   again. Reloading the tab works too, but means pairing again.
@@ -43,10 +43,10 @@ Good to know:
   no codes, addresses or video names.
 - Codes expire after ten minutes. They contain connection credentials and
   possibly IP addresses, so only send them to the person you're watching with in
-  a private chat. Finger checks that the other side has the codes, not who it is.
+  a private chat. Coplay checks that the other side has the codes, not who it is.
 - There is no server or relay. Google STUN (`stun.l.google.com:19302`) sees your
   network address during pairing unless **Local test only** is on. Some
-  routers and firewalls don't allow a direct connection; Finger then says so.
+  routers and firewalls don't allow a direct connection; Coplay then says so.
   Trying a phone hotspot on one side usually tells whether that's the cause.
 - The encrypted connection carries playback position, controls and the ID of the
   video, nothing else.
@@ -83,7 +83,7 @@ seeking. `src/sync/contracts.ts` defines the player, clock and transport.
 
 For investigating Peacock's player itself, not needed for watching.
 
-1. Open Finger → **Diagnostics** → **Start recording**. Closing the popup is
+1. Open Coplay → **Diagnostics** → **Start recording**. Closing the popup is
    fine. Try Peacock’s own controls on content. Note whether the position sticks.
    Let any ad run untouched. Countdown and spinner are unverified DOM signals,
    not reliable ad classifications.

@@ -16,7 +16,7 @@ await store.ask(1,{action:'join',text:o,localOnly:store.localOnly??true}); let a
 if(store.addressB){
   const z=await import('node:zlib'),x=JSON.parse(z.inflateSync(Buffer.from(a.slice(8),'base64url')));
   x.sdp=x.sdp.replace(/[0-9a-f-]{36}\.local/g,store.addressB);
-  a='FINGER1:'+z.deflateSync(JSON.stringify(x)).toString('base64url');
+  a='COPLAY1:'+z.deflateSync(JSON.stringify(x)).toString('base64url');
 }
 await store.ask(0,{action:'accept',text:a});await until(0,'connected');
 store.read=p=>p.evaluate(()=>{const v=document.querySelector('video'),s=document.querySelector('input[data-testid=scrubber-bar]');return{t:Date.now()/1e3,raw:v?.currentTime,ui:s?s.valueAsNumber:null,ad:!!document.querySelector('[data-testid=countdown]')?.checkVisibility(),paused:v?.paused,seeking:v?.seeking,ready:v?.readyState}});

@@ -1,5 +1,5 @@
-// Two browsers (A and B): open Finger's page in each and find the players.
-// store.ids = [ID_A, ID_B]. Reload the Peacock tabs after installing Finger.
+// Two browsers (A and B): open Coplay's page in each and find the players.
+// store.ids = [ID_A, ID_B]. Reload the Peacock tabs after installing Coplay.
 store.token = null;
 for (const panel of store.panels ?? []) await panel.close().catch(() => {});
 const panels = [];

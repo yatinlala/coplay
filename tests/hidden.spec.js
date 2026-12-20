@@ -10,7 +10,7 @@ import { fixture } from './party';
 // Playwright keeps every page visible and turns off Chrome's throttling of
 // hidden ones. So start the browser without it and speak its protocol directly.
 async function browser(port) {
-  const data = mkdtempSync(join(tmpdir(), 'finger-'));
+  const data = mkdtempSync(join(tmpdir(), 'coplay-'));
   const child = spawn(executablePath, ['--headless=new', '--mute-audio', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0',
     `--user-data-dir=${data}`, ...extensionArgs,
     '--ignore-certificate-errors', `--host-resolver-rules=MAP www.peacocktv.com 127.0.0.1:${port}`, '--autoplay-policy=no-user-gesture-required',

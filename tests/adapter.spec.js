@@ -22,11 +22,11 @@ const test = base.extend({
 const errors = [];
 test.beforeAll(async () => {
   const [{output}] = await build({logLevel: 'error', configFile: false, publicDir: false, build: {
-    write: false, minify: false, lib: {entry: process.env.ADAPTER ?? 'src/adapters/peacock/player.ts', formats: ['iife'], name: 'finger'}}});
+    write: false, minify: false, lib: {entry: process.env.ADAPTER ?? 'src/adapters/peacock/player.ts', formats: ['iife'], name: 'coplay'}}});
   const parts = output[0].code.split('.isTrusted');
   if (parts.length < 2) throw new Error('Cannot fake trusted events');
   // Virtual time needs synchronous user gestures, so the fixture marks them.
-  code = parts.map((p, i) => i < parts.length - 1 ? p.replace(/(\w+)$/, '($1.fake||$1.isTrusted)') : p).join('') + ';if (typeof finger === "function") finger = {peacockPlayer: finger}; window.finger = finger; if (finger.trace) window.trace = finger.trace;';
+  code = parts.map((p, i) => i < parts.length - 1 ? p.replace(/(\w+)$/, '($1.fake||$1.isTrusted)') : p).join('') + ';if (typeof coplay === "function") coplay = {peacockPlayer: coplay}; window.coplay = coplay; if (coplay.trace) window.trace = coplay.trace;';
 });
 function clean(r, {at, within = .3, phase = 'content'} = {}) {
   expect(r.error).toBeUndefined();
@@ -42,7 +42,7 @@ test('aborting calibration removes the old player before a new attachment', asyn
   const result = await page.evaluate(async () => {
     const sim = createSim({at: 100.37});
     const controller = new AbortController();
-    const attaching = finger.peacockPlayer(controller.signal).then(() => 'attached', error => error.name);
+    const attaching = coplay.peacockPlayer(controller.signal).then(() => 'attached', error => error.name);
     controller.abort();
     const count = sim.log.length;
     await advance(5000);
@@ -72,7 +72,7 @@ test('calibration right after an ad, while the slider still shows 0', async ({pa
   const r = await page.evaluate(async () => {
     createSim; const sim = createSim({at: 99, playing: true, zero: 900, breaks: [{at: 100, length: 30}]});
     for (let i = 0; i < 4000 && !(sim.breaks[0].watched && sim.slider().isConnected); i++) await advance(10);
-    let player, error; finger.peacockPlayer().then(p => { player = p; }, e => { error = e.message; });
+    let player, error; coplay.peacockPlayer().then(p => { player = p; }, e => { error = e.message; });
     for (let i = 0; i < 1000 && !player && !error; i++) await advance(10);
     return {error, position: player?.read().position, real: sim.content(), violations: sim.violations};
   });

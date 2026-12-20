@@ -169,7 +169,7 @@ export function installSim() {
     const box = {sim, intents: [], bad: [], reads: 0};
     open = box;
     let done = false;
-    const p = finger.peacockPlayer().then(x => { box.player = x; done = true; }, e => { box.error = e.message; done = true; });
+    const p = coplay.peacockPlayer().then(x => { box.player = x; done = true; }, e => { box.error = e.message; done = true; });
     for (let i = 0; i < 2000 && !done; i++) await advance(10);
     void p;
     if (!done) box.error = 'HUNG';

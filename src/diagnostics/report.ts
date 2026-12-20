@@ -10,7 +10,7 @@ export function note(what: string) {
 
 // Browser error messages can quote what they were given.
 const private_ = [
-  /(?<![\w:])::[a-f\d:]+/gi, /FINGER1:[\w-]+/g, /https?:\/\/\S+/g, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\.local)?\b/gi,
+  /(?<![\w:])::[a-f\d:]+/gi, /(?:COPLAY|FINGER)1:[\w-]+/g, /https?:\/\/\S+/g, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\.local)?\b/gi,
   /\b\d{1,3}(?:\.\d{1,3}){3}\b/g, /\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|(?:[0-9a-f]{1,4}:)+:[0-9a-f:]+/gi,
 ];
 export const redact = (text: string) => private_.reduce((rest, found) => rest.replace(found, '[removed]'), text);
@@ -22,7 +22,7 @@ const fields = new Set(['phase', 'path', 'rtt', 'away', 'error', 'ad', 'sync', '
 export function report(state: object, player: string[]) {
   const lines = (all: string[]) => all.map(redact);
   return {
-    finger: chrome.runtime.getManifest().version,
+    coplay: chrome.runtime.getManifest().version,
     chrome: /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '?',
     saved: new Date().toISOString(),
     state: Object.fromEntries(Object.entries(state)

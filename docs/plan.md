@@ -1,4 +1,4 @@
-# Finger implementation plan
+# Coplay implementation plan
 
 Build a two-person, direct-only Chrome watch party. Both participants open the
 same VOD and stream their own copy. No backend, relay, remote code or media

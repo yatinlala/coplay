@@ -85,7 +85,7 @@ el('save').onclick = async () => {
   try {
     const result = await chrome.tabs.sendMessage(tab, {action: 'report'});
     if (result.failure) throw new Error(result.failure);
-    download(`finger-report-${result.saved.slice(0, 19).replaceAll(':', '.')}.json`, result);
+    download(`coplay-report-${result.saved.slice(0, 19).replaceAll(':', '.')}.json`, result);
   } catch (reason) {
     error.textContent = `Could not save report. ${(reason as Error).message}`;
   }

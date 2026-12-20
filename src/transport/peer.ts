@@ -119,7 +119,7 @@ export class Peer {
       await this.pc.setRemoteDescription(invite);
       this.originalSdp = invite.sdp;
     } else {
-      this.attach(this.pc.createDataChannel('finger-v1'), false);
+      this.attach(this.pc.createDataChannel('coplay-v1'), false);
     }
     await this.pc.setLocalDescription();
     const pc = this.pc;
@@ -170,7 +170,7 @@ export class Peer {
   }
 
   private attach(channel: RTCDataChannel, guest: boolean) {
-    if (this.channel || channel.label !== 'finger-v1' || !channel.ordered ||
+    if (this.channel || channel.label !== 'coplay-v1' || !channel.ordered ||
         channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
       this.close('Unexpected data channel');
       return;

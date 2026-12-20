@@ -6,7 +6,7 @@ development tools for your own machines and account, not part of the extension.
 
 **Remote debugging gives full control of that browser**, not just of Peacock. Keep the
 port on loopback, reach other machines only through an SSH tunnel, and turn it off
-afterwards. The scripts only touch Peacock's playback tabs and Finger's own pages.
+afterwards. The scripts only touch Peacock's playback tabs and Coplay's own pages.
 
 ## Setup
 
@@ -18,7 +18,7 @@ afterwards. The scripts only touch Peacock's playback tabs and Finger's own page
    connection, for about 90 s. The daemon therefore keeps one connection open.
 3. For another machine, forward the port, e.g.
    `ssh -N -L 127.0.0.1:19224:127.0.0.1:9222 USER@HOST`. Its clock must be right, or
-   Finger refuses to pair.
+   Coplay refuses to pair.
 
 In a copy of the repo after `npm ci`, with Node 24:
 
@@ -46,7 +46,7 @@ virtual machine behind NAT can't look them up. `store.addressB = 'ADDRESS_OF_B'`
 before `pair.js` puts the real one into B's answer. Ordinary pairing is not tested then.
 
 To try a new build, copy it over the unpacked folder and call
-`chrome.runtime.reload()` in Finger's page. That needs no clicks.
+`chrome.runtime.reload()` in Coplay's page. That needs no clicks.
 
 ## Tests
 
@@ -62,7 +62,7 @@ python3 long.py NAME 60                       # uninterrupted playback
 - The adapter keeps its last 2000 decisions, times and positions only:
   `return (await store.ask(0, {action: 'trace'})).trace`.
 - Peacock sometimes fails with "Something went wrong" by itself. **Dismiss** brings the
-  video back and Finger restarts.
+  video back and Coplay restarts.
 - [Player observations](peacock.md) explain how to interpret raw and content positions.
 
 ## Results

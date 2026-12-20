@@ -3,6 +3,9 @@ node_modules/
 /.local/
 test-results/
 playwright-report/
+coplay*.zip
+coplay-trace*.json
+coplay-report*.json
 finger*.zip
 finger-trace*.json
 tests/live/sock
