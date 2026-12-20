@@ -14,13 +14,13 @@ async function reject(ui, code, message) {
   await expect(ui.locator('#error')).toContainText(message);
 }
 
-async function pairing(context) {
+async function pairing(context, join = false) {
   const page = context.pages()[0];
   await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<video></video>' }));
   await page.goto('https://www.peacocktv.com/watch/test');
   const popup = await openPopup(page);
   const opened = context.waitForEvent('page');
-  await popup.click('#pair');
+  await popup.click(join ? '#join' : '#pair');
   const pair = await opened;
   await popup.close();
   await pair.check('#local');
@@ -32,7 +32,7 @@ test('direct pairing in two independent profiles survives closing the pairing UI
   const b = await profile();
   try {
     const host = await pairing(a);
-    const guest = await pairing(b);
+    const guest = await pairing(b, true);
     await host.click('#create');
     await expect(host.locator('#status')).toHaveText('Invitation ready');
     const offer = await host.inputValue('#code');

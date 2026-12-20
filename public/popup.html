@@ -1,24 +1,30 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Finger diagnostics</title>
-<style>
-  body { width: 304px; margin: 18px; font: 14px/1.5 system-ui; background:#131820; color:#eff4fc }
-  h1 { font-size:18px; margin:0 }
-  small, p { color:#b5c2d6 }
-  pre { white-space:pre-wrap; padding:12px; background:#202937; border-radius:8px; line-height:1.8 }
-  div { display:flex; gap:6px; margin:8px 0 }
-  button { flex:1; background:#35445b; border:0; border-radius:6px; color:inherit; padding:9px; cursor:pointer }
-  button:hover { background:#485d7c }
-  button:disabled { opacity:.5; cursor:default }
-  #record { background:#91edca; color:#102821; flex:2 }
-  #error { color:#ffb8a9 }
-</style>
-<h1>Finger <small> / Diagnostics</small></h1>
-<div><button id="pair">Watch together →</button></div>
-<pre id="state">Looking for Peacock…</pre>
-<div><button id="play">Play</button><button id="pause">Pause</button><button id="seek">+10 s</button></div>
-<p>Test controls on content only, not during ads.</p>
-<div><button id="record" disabled>Start recording</button><button id="export" disabled>Export</button></div>
-<small id="count"></small>
+<title>Finger</title>
+<link rel="stylesheet" href="ui.css">
+<body class="popup">
+<header><img src="mark.svg" alt="">Finger <small id="service">Peacock</small></header>
+<h1 id="title">Watch together</h1>
+<p id="description" role="status">Checking this tab…</p>
+<div class="row" id="start" hidden>
+  <button id="pair">Create party</button>
+  <button id="join" class="secondary">Join party</button>
+</div>
+<section id="connected" hidden>
+  <div class="row">
+    <button id="resync">Resync</button>
+    <button id="disconnect" class="secondary">Disconnect</button>
+  </div>
+</section>
+<button id="details" hidden>Continue pairing</button>
+<details id="diagnostics" hidden>
+  <summary>Diagnostics</summary>
+  <pre id="state"></pre>
+  <div class="row">
+    <button id="record">Start recording</button>
+    <button class="secondary" id="export" disabled>Export</button>
+  </div>
+  <p id="count"></p>
+</details>
 <p id="error" role="alert"></p>
-<script src="popup.js"></script>
+<script type="module" src="popup.js"></script>

@@ -1,4 +1,8 @@
-import type { VideoProbe } from './adapters/player';
+interface VideoProbe {
+  video(): HTMLVideoElement | null;
+  signals(): Record<string, boolean>;
+  clocks(): string[];
+}
 
 const events = ['loadedmetadata', 'durationchange', 'play', 'playing', 'pause',
   'seeking', 'seeked', 'waiting', 'canplay', 'ended', 'emptied', 'error'];

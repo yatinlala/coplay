@@ -1,45 +1,36 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Finger · Direct pairing</title>
-<style>
-  body { background:#131820; color:#eff4fc; font:16px/1.5 system-ui; margin:10vh auto; max-width:32rem; padding:0 20px }
-  h1 { font-size:24px; margin:0 }
-  p, label { color:#b5c2d6 }
-  main { background:#202937; border-radius:14px; padding:22px; margin:24px 0 }
-  button { font:inherit; font-weight:600; background:#91edca; border:0; border-radius:8px; padding:10px 18px; cursor:pointer; color:#102821 }
-  button:hover { filter:brightness(1.12) }
-  button:disabled { opacity:.5; cursor:default }
-  #reset, #save { background:#35445b; color:inherit }
-  h2 { margin:0 0 14px; font-size:20px }
-  textarea { display:block; margin:8px 0 14px; width:100%; box-sizing:border-box; resize:vertical; border:1px solid #56647b; border-radius:6px; background:#131820; color:inherit; padding:10px; font:14px/1.4 monospace }
-  #error { color:#ffb8a9 }
-</style>
-<h1>Finger / Direct pairing</h1>
-<p>Both open the same Peacock video, then pair. Keep the Peacock tab open. If one of you gets an ad, the other waits and you restart together.</p>
+<title>Finger · Watch together</title>
+<link rel="stylesheet" href="ui.css">
+<header><img src="mark.svg" alt="">Finger <small>Peacock</small></header>
+<h1 id="status" role="status">Checking player tab…</h1>
 <main>
-  <h2 id="status">Checking player tab…</h2>
+  <p id="privacy">Exchange codes privately with a trusted friend. Codes can include your IP address and expire in 10 minutes. Finger uses Google STUN to find addresses, never a relay.</p>
+  <label id="options" hidden><input type="checkbox" id="local"> Local test only · skip STUN</label>
   <section id="start" hidden>
     <button id="create">Create invitation</button>
-    <p>Or join a friend with their invitation:</p>
   </section>
   <section id="outgoing" hidden>
-    <label>Send this code privately<textarea id="code" rows="3" readonly></textarea></label>
+    <label id="send" for="code"></label>
+    <textarea id="code" rows="3" readonly></textarea>
     <button id="copy">Copy code</button>
   </section>
   <section id="incoming" hidden>
-    <p><label id="prompt" for="input"></label></p>
+    <label id="prompt" for="input"></label>
     <textarea id="input" spellcheck="false" rows="3" maxlength="48000" placeholder="FINGER1:…"></textarea>
     <button id="submit">Join</button>
   </section>
   <section id="party" hidden>
     <p id="sync"></p>
+    <p>Use Peacock’s controls. You can close this window, but keep the video tab open. During an ad, Finger waits for both of you.</p>
     <button id="resync">Resync</button>
   </section>
   <p id="detail"></p>
   <p id="error" role="alert"></p>
-  <button id="reset" hidden>Cancel</button>
-  <button id="save" title="Times, positions and states. No codes, addresses or names.">Save report</button>
 </main>
-<p>Codes expire in 10 minutes and can expose IP addresses. Exchange them only with a trusted friend. Uses Google STUN for address discovery, never a relay.</p>
-<label id="options" hidden><input type="checkbox" id="local"> Local test only · skip STUN</label>
-<script src="pair.js"></script>
+<footer>
+  <button class="link" id="switch" hidden></button>
+  <button class="secondary" id="reset" hidden>Cancel</button>
+  <button class="link" id="save" title="Times, positions and states. No codes, addresses or names.">Save report</button>
+</footer>
+<script type="module" src="pair.js"></script>

@@ -92,6 +92,7 @@ export async function watch(context, body, path = '/watch/playback/vod/test', lo
 }
 
 export async function connect(host, guest) {
+  if (await guest.pair.locator('#incoming').isHidden()) await guest.pair.click('#switch');
   await host.pair.click('#create');
   await expect(host.pair.locator('#status')).toHaveText('Invitation ready', {timeout: 16000});
   await guest.pair.fill('#input', await host.pair.inputValue('#code'));

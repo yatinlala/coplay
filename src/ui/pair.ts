@@ -1,7 +1,11 @@
-import type { PairAction, PairStatus } from './extension/session';
+import type { PairAction, PairStatus } from '../extension/session';
+
+import { download } from './download';
 
 type Status = PairStatus | {phase: 'idle'};
-const tab = Number(new URL(location.href).searchParams.get('tab'));
+const params = new URL(location.href).searchParams;
+const tab = Number(params.get('tab'));
+let joining = params.get('mode') === 'join';
 const el = (id: string) => document.getElementById(id)!;
 const input = document.querySelector<HTMLTextAreaElement>('#input')!;
 const code = document.querySelector<HTMLTextAreaElement>('#code')!;
@@ -22,9 +26,13 @@ function render(status: Status) {
     error.textContent = '';
     el('copy').textContent = 'Copy code';
     el('status').textContent = titles[next];
-    el('start').hidden = el('options').hidden = next !== 'idle';
+    el('start').hidden = next !== 'idle' || joining;
+    el('switch').hidden = el('options').hidden = next !== 'idle';
+    el('switch').textContent = joining ? 'Create a party instead' : 'Join a party instead';
+    el('privacy').hidden = next !== 'idle';
+    el('send').textContent = next === 'offer' ? 'Send this invitation privately to your friend' : 'Send this answer privately to your friend';
     el('outgoing').hidden = next !== 'offer' && next !== 'answer';
-    el('incoming').hidden = next !== 'idle' && next !== 'offer';
+    el('incoming').hidden = !(next === 'idle' && joining) && next !== 'offer';
     el('prompt').textContent = next === 'offer' ? 'Paste their answer' : 'Paste invitation';
     el('submit').textContent = next === 'offer' ? 'Connect' : 'Join';
     el('reset').hidden = next === 'idle';
@@ -55,7 +63,7 @@ async function send(request: PairAction) {
   } catch (reason) {
     clearInterval(timer);
     render({phase: 'idle'});
-    el('start').hidden = el('options').hidden = el('incoming').hidden = el('save').hidden = true;
+    el('start').hidden = el('options').hidden = el('incoming').hidden = el('save').hidden = el('switch').hidden = el('privacy').hidden = true;
     el('status').textContent = 'Player tab unavailable';
     error.textContent = `Reopen pairing from Peacock. ${(reason as Error).message}`;
   } finally {
@@ -68,13 +76,19 @@ el('submit').onclick = () => send(phase === 'offer' ? {action: 'accept', text: i
   : {action: 'join', text: input.value, localOnly: local.checked});
 el('reset').onclick = () => send({action: 'disconnect'});
 el('resync').onclick = () => send({action: 'sync'});
+el('switch').onclick = () => {
+  joining = !joining;
+  phase = undefined;
+  render({phase: 'idle'});
+};
 el('save').onclick = async () => {
-  const result = await chrome.tabs.sendMessage(tab, {action: 'report'});
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 1)], {type: 'application/json'}));
-  link.download = `finger-report-${result.saved.slice(0, 19).replaceAll(':', '.')}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  try {
+    const result = await chrome.tabs.sendMessage(tab, {action: 'report'});
+    if (result.failure) throw new Error(result.failure);
+    download(`finger-report-${result.saved.slice(0, 19).replaceAll(':', '.')}.json`, result);
+  } catch (reason) {
+    error.textContent = `Could not save report. ${(reason as Error).message}`;
+  }
 };
 el('copy').onclick = async () => {
   try {

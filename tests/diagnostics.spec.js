@@ -3,7 +3,7 @@ import { profile, openPopup } from './browser';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 
-test('packaged popup controls video and exports a local trace across replacement', async ({}, info) => {
+test('packaged popup observes native controls and exports a local trace across replacement', async ({}, info) => {
   const clip = info.outputPath('clip.webm');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i',
     'testsrc2=size=160x90:rate=5:duration=32', '-c:v', 'libvpx', clip]);
@@ -21,18 +21,24 @@ test('packaged popup controls video and exports a local trace across replacement
     await page.goto('https://www.peacocktv.com/watch/private-id');
     const video = page.locator('video');
     let popup = await openPopup(page);
+    await expect(popup.locator('#pair')).toBeVisible();
+    await expect(popup.locator('pre')).toBeHidden();
+    const shot = name => popup.locator('body').screenshot({path: info.outputPath(name + '.png')});
+    await shot('idle');
+    await popup.click('summary');
     await expect(popup.locator('pre')).toContainText('32.00');
     await expect(popup.locator('pre')).toContainText('UI clocks: 15:32 · 59:03');
     await popup.click('#record');
     await expect(popup.locator("#count")).toContainText("Recording");
     await popup.close();
     popup = await openPopup(page);
+    await popup.click('summary');
     await expect(popup.locator("#count")).toContainText("Recording");
-    await popup.click('#play');
+    await video.evaluate(v => v.play());
     await expect(video).toHaveJSProperty('paused', false);
-    await popup.click('#pause');
+    await video.evaluate(v => v.pause());
     await expect(video).toHaveJSProperty('paused', true);
-    await popup.click('#seek');
+    await video.evaluate(v => { v.currentTime += 10; });
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThanOrEqual(10);
     await page.evaluate(() => {
       const video = document.querySelector('video');
@@ -43,7 +49,7 @@ test('packaged popup controls video and exports a local trace across replacement
     await expect(popup.locator('pre')).toContainText('countdown: visible');
     await popup.click('#record');
     await expect(popup.locator('#count')).toContainText('Idle');
-    await popup.screenshot({ path: info.outputPath('popup.png') });
+    await shot('popup');
     const downloading = popup.waitForEvent('download');
     await popup.click('#export');
     const text = await readFile(await (await downloading).path(), 'utf8');

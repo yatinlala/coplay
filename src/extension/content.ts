@@ -1,15 +1,14 @@
-import { contentId, peacockPlayer, peacockReady, trace, unexplainedPause } from './adapters/peacock/player';
-import { peacock as player } from './adapters/peacock';
-const {video} = player;
-import { diagnostics } from './diagnostics';
-import { note } from './diagnostics/report';
+import { contentId, peacockPlayer, peacockReady, trace, unexplainedPause } from '../adapters/peacock/player';
+import { probe, video } from '../adapters/peacock/dom';
+import { diagnostics } from '../diagnostics/probe';
+import { note } from '../diagnostics/report';
 import { overlay } from './overlay';
-import { createParty, type PairAction } from './extension/session';
+import { createParty, type PairAction } from './session';
 
-const recorder = diagnostics(player);
+const recorder = diagnostics(probe);
 const party = createParty({video, contentId, ready: peacockReady, attach: peacockPlayer, trace, unexplainedPause});
 export type Status = ReturnType<typeof recorder.status>;
-export type Action = 'status' | 'start' | 'stop' | 'export' | 'play' | 'pause' | 'seek';
+export type Action = 'status' | 'start' | 'stop' | 'export';
 
 // Show and record what is going on.
 let last = '';
@@ -48,14 +47,6 @@ async function handle(action: Action | PairAction) {
     case 'stop': recorder.stop(); break;
     case 'status': break;
     case 'export': return {trace: recorder.trace};
-    case 'play': await player.play(); break;
-    case 'pause': player.pause(); break;
-    case 'seek': {
-      const video = player.video();
-      if (!video || !Number.isFinite(video.duration)) throw new Error('No finite video duration');
-      player.seek(Math.min(video.currentTime + 10, video.duration));
-      break;
-    }
     default: throw new Error('Unknown action');
   }
   return recorder.status();

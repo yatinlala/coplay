@@ -1,0 +1,48 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.5 system-ui, sans-serif;
+  background: #11151e;
+  color: #f5f7fa;
+  --muted: #acb8ca;
+  --mint: #91edca;
+  --edge: #303b4b;
+}
+* { box-sizing: border-box }
+[hidden], :empty:is(p, #error) { display: none !important }
+body { font: inherit; margin: 0 auto; padding: 24px; max-width: 520px }
+header, .row, footer { display: flex; align-items: center; gap: 10px }
+header { font-size: 18px; font-weight: 700; letter-spacing: -.5px; margin-bottom: 24px }
+header img { width: 28px }
+header small { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: 0 }
+h1 { margin: 0; font-size: 23px; letter-spacing: -.6px; line-height: 1.25 }
+p { color: var(--muted); margin: 8px 0 18px; overflow-wrap: anywhere }
+button, textarea { padding: 10px 14px; border-radius: 9px; font: inherit; border: 1px solid transparent }
+button { cursor: pointer; background: var(--mint); color: #0d2b25; font-weight: 650 }
+button:hover:not(:disabled) { filter: brightness(1.1) }
+button:disabled { opacity: .6; cursor: default }
+.secondary { background: #242d3d; border-color: #384457; color: inherit }
+.link { background: none; padding: 4px 0; color: var(--muted); font-size: 13px; font-weight: 500 }
+.link:hover { text-decoration: underline }
+.row button { flex: 1 }
+footer, details { border-top: 1px solid var(--edge); margin-top: 20px; padding-top: 14px }
+footer { justify-content: space-between }
+#error { color: #ffb8a9; margin: 12px 0 0 }
+input { accent-color: var(--mint) }
+textarea { display: block; background: #0c1017; color: inherit; border-color: var(--edge); resize: vertical;
+  width: 100%; margin: 6px 0 10px; font: 13px/1.4 ui-monospace, monospace }
+textarea:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px }
+section { margin: 16px 0 }
+#detail, #privacy, #options, #count { color: var(--muted); font-size: 13px }
+#detail { font-variant-numeric: tabular-nums }
+#options { display: block; margin: 12px 0 }
+#options input { vertical-align: -2px; margin: 0 4px 0 0 }
+#sync { color: var(--mint); font-size: 16px }
+.popup { width: 338px; padding: 20px }
+.popup header small::before { content: ''; display: inline-block; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+.popup header small.active { color: var(--mint) }
+.popup section { margin-bottom: 0 }
+.popup .link { margin-top: 6px }
+summary { cursor: pointer; font-size: 13px; color: var(--muted) }
+pre { white-space: pre-wrap; padding: 12px; color: #e0e7f1; background: #1d2431; border-radius: 8px; font: 12px/1.7 ui-monospace, monospace }
+#count { margin: 10px 0 0 }
+#record { flex: 2 }

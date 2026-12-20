@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { profile } from './browser';
+import { profile, openPopup } from './browser';
 import { apart, at, connect, fixture, synced, watch } from './party';
 
 let media;
@@ -52,6 +52,13 @@ test('two packaged extensions stay in sync through native controls with differen
       await synced(both, 'In sync · paused');
       expect(await apart(host, guest, 20, never)).toBeLessThan(0.2);
     }
+    const popup = await openPopup(host.page);
+    await expect(popup.locator('#title')).toHaveText('In sync · paused');
+    await popup.click('#resync');
+    await synced(both, 'In sync · paused');
+    await popup.click('#disconnect');
+    await expect(popup.locator('#pair')).toBeVisible();
+    await expect(guest.pair.locator('#status')).toHaveText('Pair again', {timeout: 18000});
   } finally {
     await Promise.all([a.close(), b.close()]);
   }
