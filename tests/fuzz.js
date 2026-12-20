@@ -1,3 +1,4 @@
+import { generator } from './sim/random.js';
 import { scheduler } from './clock.js';
 // Seeded random parties. SEEDS=20000 START=0 node --test tests/fuzz.js
 import test from 'node:test';
@@ -5,16 +6,6 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { synchronize } = await import(process.env.ENGINE ? pathToFileURL(resolve(process.env.ENGINE)) : '../src/sync/engine.ts');
-
-export function generator(seed) {
-  let a = seed * 2654435761 >>> 0;
-  return (n = 1) => { // mulberry32
-    a = a + 0x6D2B79F5 | 0;
-    let t = Math.imul(a ^ a >>> 15, 1 | a);
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-    return ((t ^ t >>> 14) >>> 0) / 4294967296 * n;
-  };
-}
 
 // Differences from simulation.js: ordered channel like the real one, breaks at
 // content positions reached by playing or seeking, ads that only run while playing.

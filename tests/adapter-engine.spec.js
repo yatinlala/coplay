@@ -2,7 +2,7 @@ import { executablePath } from './browser';
 // The real engine (host) on the real adapter; the guest is a minimal script.
 import { test, expect } from '@playwright/test';
 import { build } from 'vite';
-import { installSim } from './peacock-sim.js';
+import { setupPlayer } from './peacock-sim.js';
 test('host presses play while a guest seek is in flight; a target past the end', async ({playwright}) => {
   const [{output}] = await build({logLevel: 'error', configFile: false, publicDir: false, build: {write: false, minify: false,
     lib: {entry: process.env.BUNDLE ?? 'tests/bundle.ts', formats: ['iife'], name: 'coplay'}}});
@@ -11,7 +11,7 @@ test('host presses play while a guest seek is in flight; a target past the end',
   await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<body></body>'}));
   const run = async (position, play) => {
     await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
-    await page.evaluate(installSim);
+    await setupPlayer(page);
     await page.addScriptTag({content: output[0].code + ';window.coplay = coplay;'});
     return page.evaluate(async ([position, play]) => {
       const b = await begin({at: 50}); let receive, seq = 0;

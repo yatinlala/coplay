@@ -3,61 +3,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createParty } from '../src/extension/session.ts';
-import { generator } from './fuzz.js';
+import { generator } from './sim/random.js';
+import { network } from './sim/network.js';
 import { scheduler } from './clock.js';
 
 const realTimeout = setTimeout;
-let timer, now, latency;
+let pcs, now, latency;
 globalThis.window = globalThis;
 globalThis.chrome = {runtime: {getManifest: () => ({version: '1.0'})}};
-
-const pcs = [];
-class Channel {
-  constructor(label) { Object.assign(this, {label, ordered: true, maxRetransmits: null, maxPacketLifeTime: null, readyState: 'connecting', busy: 0}); }
-  sent = [];
-  send(data) {
-    this.sent.push(data);
-    if (this.readyState !== 'open') throw new Error('InvalidStateError');
-    this.busy = Math.max(this.busy, now() + latency(data));
-    timer(() => { if (this.other.readyState === 'open') this.other.onmessage?.({data}); }, this.busy - now());
-  }
-}
-globalThis.RTCPeerConnection = class {
-  sctp = {state: 'connected'}; iceGatheringState = 'complete'; signalingState = 'stable';
-  constructor() { this.id = pcs.push(this) - 1; }
-  createDataChannel(label) { return this.channel = new Channel(label); }
-  async setLocalDescription() { this.localDescription = {sdp: `v=0\r\nm=application ${this.id}\r\na=candidate:1 typ host`}; }
-  retries = [];
-  async addIceCandidate({candidate}) {
-    this.retries.push(candidate);
-    this.remoteDescription.sdp += `\r\na=${candidate}`;
-  }
-  async setRemoteDescription({type, sdp}) {
-    this.remoteDescription = {type, sdp};
-    const other = pcs[Number(/m=application (\d+)/.exec(sdp)[1])];
-    this.remote = other; other.remote = this;
-    if (type !== 'answer') return;
-    const a = this.channel, b = other.channel = new Channel(a.label);
-    a.other = b; b.other = a;
-    timer(() => { other.ondatachannel({channel: b}); a.readyState = b.readyState = 'open'; a.onopen(); b.onopen(); }, 50);
-  }
-  async getStats() { return new Map([['t', {type: 'transport', selectedCandidatePairId: 'p'}], ['p', {localCandidateId: 'c', remoteCandidateId: 'c'}], ['c', {candidateType: 'host'}]]); }
-  close() {
-    this.signalingState = 'closed';
-    if (!this.channel) return;
-    this.channel.readyState = 'closed';
-    const other = this.channel.other;
-    if (other) timer(() => { if (other.readyState !== 'closed') { other.readyState = 'closed'; other.onclose?.(); } }, 40);
-  }
-};
 
 export async function wiring({ready = () => 200} = {}) {
   const clock = scheduler(1000, () => new Promise(setImmediate));
   const {advance, cancel} = clock;
-  timer = clock.timer;
+  const {timer} = clock;
   now = clock.now;
   latency = () => 40;
-  pcs.length = 0;
+  const net = network(clock, data => latency(data));
+  pcs = net.pcs;
+  globalThis.RTCPeerConnection = net.Connection;
   Object.assign(globalThis, {setTimeout: timer, clearTimeout: cancel,
     setInterval: (f, ms) => timer(f, ms, ms), clearInterval: cancel});
   performance.now = now;

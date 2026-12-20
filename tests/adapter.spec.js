@@ -1,7 +1,7 @@
 import { executablePath } from './browser';
 import { test as base, expect } from '@playwright/test';
 import { build } from 'vite';
-import { installSim } from './peacock-sim.js';
+import { setupPlayer } from './peacock-sim.js';
 
 let code;
 const test = base.extend({
@@ -12,7 +12,7 @@ const test = base.extend({
     errors.length = 0;
     await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<body></body>'}));
     await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
-    await page.evaluate(installSim);
+    await setupPlayer(page);
     await page.addScriptTag({content: code});
     await use(page);
     await browser.close();

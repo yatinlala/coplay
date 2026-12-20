@@ -1,37 +1,22 @@
+import { scheduler } from './clock.js';
+
+export async function setupPlayer(page) {
+  await page.addScriptTag({content: `(${installSim})((${scheduler})(1000))`});
+}
+
 // Runs inside the page. A scripted Peacock player in virtual time, following
 // the recorded facts only. `who` separates Peacock, the user and the adapter.
-export function installSim() {
-  const realNow = performance.now.bind(performance);
-  void realNow;
-  let now = 1000, id = 0, tasks = [];
-  performance.now = () => now;
-  window.setTimeout = (f, ms = 0) => { tasks.push({id: ++id, at: now + Math.max(0, ms), f}); return id; };
-  window.setInterval = (f, ms) => { const me = ++id; const run = () => { f(); if (!dead.has(me)) tasks.push({id: me, at: now + ms, f: run}); };
-    tasks.push({id: me, at: now + ms, f: run}); return me; };
-  const dead = new Set();
-  window.clearTimeout = window.clearInterval = i => { dead.add(i); tasks = tasks.filter(t => t.id !== i); };
-  const flush = async () => { for (let i = 0; i < 6; i++) await null; };
-  window.advance = async ms => {
-    const end = now + ms;
-    await flush();
-    while (true) {
-      tasks.sort((a, b) => a.at - b.at || a.id - b.id);
-      if (!tasks.length || tasks[0].at > end) break;
-      const t = tasks.shift();
-      now = Math.max(now, t.at);
-      t.f();
-      await flush();
-    }
-    now = end;
-    await flush();
-  };
-  window.intervals = () => tasks.length;
-
+export function installSim(clock, skew = 0) {
+  performance.now = () => clock.now() + skew;
+  window.setTimeout = clock.timer;
+  window.setInterval = (f, ms) => clock.timer(f, ms, ms);
+  window.clearTimeout = window.clearInterval = clock.cancel;
+  window.advance = clock.advance;
   let open;
   window.createSim = options => {
     open?.player?.close();
-    for (const t of tasks) dead.add(t.id);
-    tasks = []; open = undefined;
+    if (open) clock.clear();
+    open = undefined;
     const o = {at: 100, playing: false, breaks: [], max: 600, lag: 0, zero: 400, wrong: 17, seekMs: 150, landDelay: 60,
       skipDelay: 10, tick: true, countdownLead: 0, flicker: 0, late: 0, ...options};
     document.body.innerHTML = '<div id="bar"></div><div id="cd"></div>';
@@ -49,7 +34,7 @@ export function installSim() {
     let seq = 0, acting = 'adapter', readyState = 4;
     const fire = type => setTimeout(() => v.dispatchEvent(new Event(type)), 1);
     const inAd = () => !!ad || !!document.querySelector('[data-testid=countdown]');
-    function guard(what) { log.push({now, who: acting, what}); if (acting === 'adapter' && inAd() && !(ad?.hidden && what.startsWith('slider'))) violations.push(what + ' during ad'); }
+    function guard(what) { log.push({now: performance.now(), who: acting, what}); if (acting === 'adapter' && inAd() && !(ad?.hidden && what.startsWith('slider'))) violations.push(what + ' during ad'); }
     function move(to) {
       t = Math.min(Math.max(0, to), duration); ended = false;
       const me = ++seq; seeking = me;
@@ -59,6 +44,8 @@ export function installSim() {
       setTimeout(() => { if (seeking === me) { seeking = null; fire('seeked'); } }, o.seekMs);
     }
     const def = (k, get, set) => Object.defineProperty(v, k, {configurable: true, get, set});
+    let rate = 1;
+    def('playbackRate', () => rate, x => { if (x !== 1) guard('rate ' + x); rate = x; });
     def('currentTime', () => t, x => { guard('raw ' + x.toFixed(3)); move(x); });
     def('paused', () => paused); def('seeking', () => seeking !== null); def('ended', () => ended);
     def('buffered', () => ({length: 1, start: () => o.hole ?? 0, end: () => t + 30}));
@@ -83,10 +70,10 @@ export function installSim() {
       if (ad) { ad = null; landing = undefined; } // Unrecorded: assume a seek before the countdown calls the ad off.
       const from = content(t);
       const b = breaks.find(b => !b.watched && b.at <= c && b.at >= from - .01);
-      if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: now}; s.value = c; const mine = ad; move(b.raw + .01);
+      if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: performance.now()}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }
       // Seen live: a seek while paused can stop at the ad without any sign of it.
-      else if (b && paused && o.quiet) { landing = c; ad = {b, n: 0, since: now, hidden: true}; s.value = c; move(b.raw + .01); }
+      else if (b && paused && o.quiet) { landing = c; ad = {b, n: 0, since: performance.now(), hidden: true}; s.value = c; move(b.raw + .01); }
       else if (b) { landing = c; enter(b); setTimeout(() => move(b.raw + .01), o.countdownLead); }
       else {
         // Seen live: the buttons move the video before the scrubber follows.
@@ -96,7 +83,7 @@ export function installSim() {
       }
     }
     function enter(b) {
-      ad = {b, n: 0, since: now};
+      ad = {b, n: 0, since: performance.now()};
       s.remove();
       document.querySelector('#cd').innerHTML = '<div data-testid="countdown">Ad</div>';
     }
@@ -114,7 +101,7 @@ export function installSim() {
     let ahead = 0, prev = t, wrongSince = 0;
     slider(shown());
     setInterval(() => {
-      const step = .01;
+      const step = .01 * v.playbackRate;
       if (!paused && !seeking && !ended) { t += step; if (t >= duration) { t = duration; ended = true; paused = true; fire('pause'); fire('ended'); } }
       if (ad) {
         const n = ad.b.length / ad.b.ads;

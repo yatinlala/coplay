@@ -59,6 +59,12 @@ tests/fuzz.js`), and `tests/wiring.js`, two independent sessions over simulated 
 
 The browser tests need Chromium:
 
+- `npm run sim` runs the built content script twice against two simulated Peacock
+  players on one virtual clock. See [the correctness contract](docs/correctness.md).
+  `SIM_SEED=42 SIM_COUNT=1 npm run sim` replays one generated history alongside
+  fixed intent tests. Failures print a reduced history for the same property.
+  Set `CHROMIUM=/usr/bin/chromium` if using system Chromium.
+
 - `tests/adapter.spec.js` runs the Peacock adapter against `tests/peacock-sim.js`,
   a scripted player that imitates behaviour recorded on live Peacock. `FUZZ=12000`
   widens its random sessions; `SEED=n SHOW=1` replays one and prints the trace.

@@ -14,6 +14,7 @@ export function scheduler(start = 0, flush = async () => {}) {
     return () => cancel(task);
   }
   async function advance(ms) {
+    if (!Number.isFinite(ms) || ms < 0) throw new Error('Invalid advance');
     const end = now + ms;
     for (let budget = 1e6; ; budget--) {
       let next;
@@ -28,5 +29,5 @@ export function scheduler(start = 0, flush = async () => {}) {
     }
     now = end;
   }
-  return {now: () => now, after, advance, timer, cancel};
+  return {now: () => now, after, advance, timer, cancel, pending: () => queue.size, clear: () => queue.clear()};
 }
