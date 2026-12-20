@@ -1,12 +1,12 @@
 import type { Clock, Player } from '../sync/contracts.ts';
 import { synchronize } from '../sync/engine.ts';
 import { decode, type Bundle } from '../transport/bundle.ts';
-import { Peer } from '../transport/peer.ts';
+import { Peer, type Relay } from '../transport/peer.ts';
 import { report } from '../diagnostics/report.ts';
 import { describe } from './status.ts';
 
 export type PairAction = { action: 'inspect' | 'disconnect' | 'sync' | 'trace' | 'report' }
-  | { action: 'create' | 'join'; localOnly: boolean; text: string }
+  | { action: 'create' | 'join'; localOnly: boolean; relay?: Relay; text: string }
   | { action: 'accept'; text: string };
 
 interface Source {
@@ -28,8 +28,8 @@ const clock: Clock = {
 
 // A connection owns its startup, player replacement tracking and engine. A
 // delayed attachment can never overwrite a later party's engine or errors.
-function session(source: Source, localOnly: boolean, invite?: Bundle) {
-  const peer = new Peer(localOnly);
+function session(source: Source, localOnly: boolean, invite?: Bundle, relay?: Relay) {
+  const peer = new Peer(localOnly, relay);
   const lifetime = new AbortController();
   const {signal} = lifetime;
   let engine: ReturnType<typeof synchronize> | undefined;
@@ -135,9 +135,9 @@ export function createParty(source: Source) {
       case 'disconnect': close(); break;
       case 'create':
       case 'join': {
-        const invite = request.action === 'join' ? await decode(request.text, 'offer') : undefined;
+        const invite = request.action === 'join' ? await decode(request.text, 'offer', !!request.relay) : undefined;
         if (current && current.peer.status().phase !== 'closed') throw new Error('Already pairing');
-        current = session(source, request.localOnly, invite);
+        current = session(source, request.localOnly, invite, request.relay);
         break;
       }
       case 'accept':

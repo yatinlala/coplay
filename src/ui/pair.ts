@@ -1,5 +1,4 @@
 import type { PairAction, PairStatus } from '../extension/session';
-
 import { download } from './download';
 
 type Status = PairStatus | {phase: 'idle'};
@@ -10,6 +9,9 @@ const el = (id: string) => document.getElementById(id)!;
 const input = document.querySelector<HTMLTextAreaElement>('#input')!;
 const code = document.querySelector<HTMLTextAreaElement>('#code')!;
 const local = document.querySelector<HTMLInputElement>('#local')!;
+const relay = document.querySelector<HTMLInputElement>('#relay')!;
+const server = document.querySelector<HTMLInputElement>('#server')!;
+const remember = document.querySelector<HTMLInputElement>('#remember')!;
 const error = el('error');
 const titles = {
   idle: 'Pair two browsers', gathering: 'Gathering addresses…',
@@ -42,7 +44,7 @@ function render(status: Status) {
   }
   if (status.phase === 'connected') {
     el('sync').textContent = status.text;
-    el('status').textContent = status.away ? 'Reconnecting…' : titles.connected;
+    el('status').textContent = status.away ? 'Reconnecting…' : status.relayed ? 'TURN relay' : titles.connected;
   }
   el('detail').textContent = status.phase === 'connected'
     ? `${status.path} · RTT ${status.rtt ?? '…'} ms` : status.phase === 'closed'
@@ -71,9 +73,50 @@ async function send(request: PairAction) {
   }
 }
 
-el('create').onclick = () => send({action: 'create', text: '', localOnly: local.checked});
-el('submit').onclick = () => send(phase === 'offer' ? {action: 'accept', text: input.value}
-  : {action: 'join', text: input.value, localOnly: local.checked});
+// Extension-page storage is separate from Peacock. Never save automatically
+// or copy credentials into the invitation, report or visible input value.
+function options() {
+  relay.disabled = local.checked;
+  el('settings').hidden = local.checked || !relay.checked;
+  el('forget').hidden = !localStorage.turn;
+  server.placeholder = localStorage.turn ? 'Saved server · paste to replace' : 'Paste TURN credentials as JSON';
+}
+local.onchange = relay.onchange = options;
+relay.checked = remember.checked = !!localStorage.turn;
+el('forget').onclick = () => {
+  localStorage.removeItem('turn');
+  server.value = '';
+  relay.checked = remember.checked = false;
+  options();
+};
+options();
+
+function start(action: 'create' | 'join') {
+  const request = {action, text: input.value, localOnly: local.checked};
+  if (local.checked || !relay.checked) return send(request);
+  const raw = server.value.trim() || localStorage.turn;
+  if (!raw) return send({...request, relay: {}});
+  let config: RTCIceServer;
+  try {
+    const {urls, username, credential} = JSON.parse(raw);
+    const list = Array.isArray(urls) ? urls : [urls];
+    if (!list.length || list.length > 8 || !list.every(url => typeof url === 'string' &&
+        /^turns?:(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?$/i.test(url)) ||
+        typeof username !== 'string' || !username || typeof credential !== 'string' || !credential) throw Error();
+    config = {urls, username, credential};
+  } catch {
+    error.textContent = 'Paste a TURN JSON object with urls, username and credential. Never paste a provider API key.';
+    return;
+  }
+  if (remember.checked) localStorage.turn = JSON.stringify(config);
+  else localStorage.removeItem('turn');
+  server.value = '';
+  options();
+  return send({...request, relay: {server: config}});
+}
+
+el('create').onclick = () => start('create');
+el('submit').onclick = () => phase === 'offer' ? send({action: 'accept', text: input.value}) : start('join');
 el('reset').onclick = () => send({action: 'disconnect'});
 el('resync').onclick = () => send({action: 'sync'});
 el('switch').onclick = () => {

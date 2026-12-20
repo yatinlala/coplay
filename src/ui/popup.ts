@@ -19,7 +19,7 @@ function render(status: PairStatus) {
   el('service').classList.toggle('active', !status.lost);
   el('service').textContent = status.lost ? 'No video' : 'Peacock';
   el('title').textContent = connected ? status.text : idle ? 'Watch together' : closed ? 'Disconnected' : 'Pairing in progress';
-  el('description').textContent = connected ? `Direct connection · ${status.rtt ?? '…'} ms round trip`
+  el('description').textContent = connected ? `${status.relayed ? 'TURN relay' : 'Direct connection'} · ${status.rtt ?? '…'} ms round trip`
     : status.phase === 'closed' ? status.error
     : idle ? 'Open the same episode on Peacock, then pair with a friend.'
     : 'Finish exchanging codes in the pairing window.';

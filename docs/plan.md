@@ -1,7 +1,7 @@
 # Coplay implementation plan
 
-Build a two-person, direct-only Chrome watch party. Both participants open the
-same VOD and stream their own copy. No backend, relay, remote code or media
+Build a two-person, direct-first Chrome watch party. Both participants open the
+same VOD and stream their own copy. No signaling backend, remote code or media
 sharing. Test each behavior before checking it off.
 
 ## 1. Probe Peacock
@@ -20,7 +20,7 @@ sharing. Test each behavior before checking it off.
 - [x] Version and bound compressed bundles, validate before use, reject mismatched
       sessions, roles, expired or malformed input. Share only over trusted chat:
       SDP can disclose addresses. Authenticate the session handshake.
-- [x] Native ordered reliable RTCDataChannel, STUN only, no TURN. Verify selected
+- [x] Native ordered reliable RTCDataChannel, STUN by default, optional user-configured TURN. Verify selected
       ICE pair via stats before displaying Direct P2P. Report RTT, timeout,
       disconnect and re-pair required. Never silently relay.
 - [x] Test two Chromium profiles with host candidates, including invalid codes,

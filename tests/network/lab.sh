@@ -2,7 +2,7 @@
 # Runs a command inside a small internet that needs no root and no real network:
 #
 #   home a ── router ra ──┐
-#                         inet (and a STUN server, as stun.l.google.com)
+#                         inet (STUN and TURN)
 #   home b ── router rb ──┘
 #
 # Routers translate addresses like home routers and drop unsolicited packets.
@@ -42,4 +42,9 @@ done
 ip -n inet addr add 100.64.0.1/32 dev lo
 ip netns exec inet sysctl -qw net.ipv4.ip_forward=1
 ip netns exec inet node "$here/stun.js" &
+# No public route. Keep even the test server's database and logs in the lab.
+command -v turnserver >/dev/null || { echo 'Install coturn for the network lab' >&2; exit 1; }
+ip netns exec inet turnserver -n --listening-ip=100.64.0.1 --relay-ip=100.64.0.1 \
+  --realm=coplay.test --lt-cred-mech --user=lab:only-in-this-lab --no-cli --no-tls --no-dtls \
+  --pidfile=/run/lab/turn.pid --userdb=/run/lab/turn.db --log-file=stdout >/run/lab/turn.log 2>&1 &
 PATH="$here/../../node_modules/.bin:$PATH" "$@"

@@ -23,11 +23,16 @@ test.beforeEach(() => {
     ip -n inet link set w$h up; ip -n r$h link set wan up; ip -n $h link set lan up; ip -n $h route replace default via $(ip -n r$h -4 -o addr show lan | sed 's/.*inet \\([0-9.]*\\).*/\\1/'); done`);
 });
 
-async function party(run, {playing = true} = {}) {
+async function party(run, {playing = true, turn = false} = {}) {
   const [a, b] = await Promise.all(['a', 'b'].map(h => profile(`/run/lab/browser-${h}`)));
   try {
     const host = await watch(a, fixture(media, never, true, 590), undefined, false);
     const guest = await watch(b, fixture(media, never, true, 590), undefined, false);
+    if (turn) {
+      for (const side of [host, guest]) await side.pair.check('#relay');
+      await host.pair.fill('#server', JSON.stringify({urls: 'turn:100.64.0.1:3478', username: 'lab', credential: 'only-in-this-lab'}));
+      await host.pair.check('#remember');
+    }
     await connect(host, guest);
     const sides = [host, guest];
     if (playing !== null) await synced(sides, 'In sync · paused');
@@ -144,4 +149,30 @@ test('routers that allow no direct connection end in a clear message', async () 
     }
     await expect(host.pair.locator('#detail')).toContainText('No direct path');
   }, {playing: null});
+});
+
+for (const blocked of [false, true]) test(`TURN backup: ${blocked ? 'relays when direct traffic is blocked' : 'prefers a direct path'}`, async () => {
+  // Block forwarding, not traffic to and from the relay on the router itself.
+  if (blocked) sh('ip netns exec inet sysctl -qw net.ipv4.ip_forward=0');
+  try {
+    await party(async (host, guest) => {
+      for (const s of [host, guest]) {
+        await expect(s.pair.locator('#status')).toHaveText(blocked ? 'TURN relay' : 'Direct P2P');
+        const report = await s.pair.evaluate(() => chrome.tabs.sendMessage(Number(new URL(location.href).searchParams.get('tab')), {action: 'report'}));
+        expect(JSON.stringify(report)).not.toContain('only-in-this-lab');
+      }
+      await native(guest, 'pause');
+      await synced([host, guest], 'In sync · paused');
+      expect(await gap(host, guest)).toBeLessThan(.25);
+      await host.pair.click('#reset');
+      await host.pair.reload();
+      await expect(host.pair.locator('#relay')).toBeChecked();
+      await expect(host.pair.locator('#server')).toHaveValue('');
+      await host.pair.click('#forget');
+      await host.pair.reload();
+      await expect(host.pair.locator('#relay')).not.toBeChecked();
+    }, {turn: true});
+  } finally {
+    if (blocked) sh('ip netns exec inet sysctl -qw net.ipv4.ip_forward=1');
+  }
 });

@@ -6,22 +6,27 @@ import { note } from '../diagnostics/report.ts';
 const quiet = 7000;
 const patience = 10 * 60_000;
 
-async function directPath(pc: RTCPeerConnection) {
+async function selectedPath(pc: RTCPeerConnection, allowRelay: boolean) {
   const stats = await pc.getStats();
   const transport = [...stats.values()].find(s => s.type === 'transport' && s.selectedCandidatePairId);
   const pair = stats.get(transport?.selectedCandidatePairId);
   const local = stats.get(pair?.localCandidateId)?.candidateType;
   const remote = stats.get(pair?.remoteCandidateId)?.candidateType;
   if (!local || !remote) return; // None selected, as during an outage.
-  if (![local, remote].every(type => ['host', 'srflx', 'prflx'].includes(type))) {
-    throw new Error('Cannot verify a direct network path');
+  if (![local, remote].every(type => ['host', 'srflx', 'prflx'].includes(type) || (allowRelay && type === 'relay'))) {
+    throw new Error('Cannot verify the selected network path');
   }
   return `${local} → ${remote}`;
 }
 
+// An empty relay option permits the other participant's TURN candidate but
+// never imports server settings or credentials from a pairing code.
+export type Relay = {server?: RTCIceServer};
+
 export class Peer {
   private pc: RTCPeerConnection;
-  private localOnly: boolean;
+  private servers: RTCIceServer[];
+  private allowRelay: boolean;
   private channel?: RTCDataChannel;
   private session: string = crypto.randomUUID();
   private secret = crypto.randomUUID();
@@ -49,26 +54,31 @@ export class Peer {
   onreturn?: () => void;
   onclose?: () => void;
 
-  constructor(localOnly: boolean) {
-    this.localOnly = localOnly;
+  constructor(localOnly: boolean, relay?: Relay) {
+    if (localOnly && relay) throw new Error('Local testing cannot use TURN');
+    this.allowRelay = !!relay;
+    this.servers = localOnly ? [] : [{urls: 'stun:stun.l.google.com:19302'}];
+    if (relay?.server) this.servers.push(relay.server);
     this.pc = this.open();
   }
 
+  private noPath() {
+    return this.allowRelay ? 'No connection. Check TURN credentials and firewall.' : 'No direct path. Check NAT or firewall.';
+  }
+
   private open() {
-    const pc = new RTCPeerConnection({
-      iceServers: this.localOnly ? [] : [{urls: 'stun:stun.l.google.com:19302'}],
-    });
+    const pc = new RTCPeerConnection({iceServers: this.servers});
     pc.onconnectionstatechange = () => {
       note(`link ${pc.connectionState}`);
       // Once connected, failing only means an outage so far. See revive().
-      if (pc.connectionState === 'failed' && this.phase !== 'connected') this.close('No direct path. Check NAT or firewall.');
+      if (pc.connectionState === 'failed' && this.phase !== 'connected') this.close(this.noPath());
     };
     pc.ondatachannel = event => this.attach(event.channel, true);
     return pc;
   }
 
   status() {
-    return {phase: this.phase, code: this.code, path: this.path, rtt: this.rtt, away: this.away, error: this.error};
+    return {phase: this.phase, code: this.code, path: this.path, relayed: this.path.includes('relay'), rtt: this.rtt, away: this.away, error: this.error};
   }
 
   // Engine messages share the channel with the handshake and heartbeat.
@@ -154,13 +164,13 @@ export class Peer {
   }
 
   async accept(text: string) {
-    const answer = await decode(text, 'answer');
+    const answer = await decode(text, 'answer', this.allowRelay);
     if (answer.session !== this.session) throw new Error('Answer belongs to another invitation');
     if (this.phase !== 'offer') throw new Error('Not waiting for an answer');
     this.phase = 'connecting';
     this.code = '';
     this.remoteSecret = answer.secret;
-    this.timeout(30000, 'No direct path. Check NAT or firewall.');
+    this.timeout(30000, this.noPath());
     try {
       await this.pc.setRemoteDescription(answer);
       this.originalSdp = answer.sdp;
@@ -260,7 +270,7 @@ export class Peer {
       this.revive();
     }
     try {
-      const path = await directPath(this.pc);
+      const path = await selectedPath(this.pc, this.allowRelay);
       if (this.phase === 'closed') return;
       if (path && path !== this.path) note(`path ${path}`);
       this.path = path ?? this.path;

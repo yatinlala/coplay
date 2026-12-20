@@ -37,7 +37,7 @@ async function unpack(text: string) {
   return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(output.subarray(0, length)));
 }
 
-export async function decode(text: string, type: Bundle['type']): Promise<Bundle> {
+export async function decode(text: string, type: Bundle['type'], allowRelay = false): Promise<Bundle> {
   if (typeof text !== 'string' || text.length > 48000) throw new Error('Invalid pairing code size');
   text = text.trim();
   if (!text.startsWith(prefix)) throw new Error('Expected a COPLAY1 pairing code');
@@ -56,8 +56,10 @@ export async function decode(text: string, type: Bundle['type']): Promise<Bundle
   if (!data || typeof data.session !== 'string' || !uuid.test(data.session) ||
       typeof data.secret !== 'string' || !uuid.test(data.secret) || !Number.isSafeInteger(data.created) ||
       typeof data.sdp !== 'string' || !data.sdp.startsWith('v=0\r\n') ||
-      !/^m=application /m.test(data.sdp) || /^m=(?!application )/m.test(data.sdp) ||
-      / typ relay\b/i.test(data.sdp)) throw new Error('Invalid direct connection description');
+      !/^m=application /m.test(data.sdp) || /^m=(?!application )/m.test(data.sdp)) throw new Error('Invalid connection description');
+  if (!allowRelay && /\btyp\s+relay\b/i.test(data.sdp)) {
+    throw new Error('Invalid direct pairing: this code includes TURN. Both people must allow relay or start over without it.');
+  }
   if (data.type !== type) throw new Error(`Expected an ${type} code`);
   const age = Date.now() - data.created;
   if (age > lifetime || age < -lifetime) throw new Error('Code expired or device clocks disagree. Start again.');

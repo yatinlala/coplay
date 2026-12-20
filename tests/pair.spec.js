@@ -87,3 +87,29 @@ test('direct pairing in two independent profiles survives closing the pairing UI
     await Promise.all([a.close(), b.close()]);
   }
 });
+
+test('TURN requires consent, valid client credentials and explicit persistence', async ({}, info) => {
+  const context = await profile();
+  try {
+    const ui = await pairing(context);
+    await expect(ui.locator('#relay')).toBeDisabled();
+    await ui.uncheck('#local');
+    await expect(ui.locator('#relay')).not.toBeChecked();
+    await ui.check('#relay');
+    await ui.setViewportSize({width: 500, height: 690});
+    await ui.screenshot({path: info.outputPath('turn.png')});
+    for (const bad of ['not-json', '{"urls":"turn:relay.invalid"}',
+        JSON.stringify({urls: 'https://relay.invalid', username: 'a', credential: 'private'})]) {
+      await ui.fill('#server', bad);
+      await ui.click('#create');
+      await expect(ui.locator('#error')).toContainText('TURN JSON');
+      await expect(ui.locator('#error')).not.toContainText('private');
+      await expect(ui.locator('#status')).toHaveText('Pair two browsers');
+    }
+    await ui.reload();
+    await expect(ui.locator('#relay')).not.toBeChecked();
+    expect(await ui.evaluate(() => localStorage.getItem('turn'))).toBeNull();
+  } finally {
+    await context.close();
+  }
+});

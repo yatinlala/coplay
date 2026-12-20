@@ -35,7 +35,9 @@ section { margin: 16px 0 }
 #detail, #privacy, #options, #count { color: var(--muted); font-size: 13px }
 #detail { font-variant-numeric: tabular-nums }
 #options { display: block; margin: 12px 0 }
-#options input { vertical-align: -2px; margin: 0 4px 0 0 }
+#options label { display: block; margin-top: 8px }
+#server { width: 100%; padding: 9px; margin: 6px 0; border: 1px solid var(--edge); border-radius: 6px }
+#options input[type=checkbox] { vertical-align: -2px; margin: 0 4px 0 0 }
 #sync { color: var(--mint); font-size: 16px }
 .popup { width: 338px; padding: 20px }
 .popup header small::before { content: ''; display: inline-block; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor }

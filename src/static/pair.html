@@ -5,8 +5,18 @@
 <header><img src="mark.svg" alt="">Coplay <small>Peacock</small></header>
 <h1 id="status" role="status">Checking player tab…</h1>
 <main>
-  <p id="privacy">Exchange codes privately with a trusted friend. Codes can include your IP address and expire in 10 minutes. Coplay uses Google STUN to find addresses, never a relay.</p>
-  <label id="options" hidden><input type="checkbox" id="local"> Local test only · skip STUN</label>
+  <p id="privacy">Exchange codes privately with a trusted friend. Codes can include your IP address and expire in 10 minutes. Coplay uses Google STUN to find addresses. Connections are direct unless you both allow TURN.</p>
+  <div id="options" hidden>
+    <label><input type="checkbox" id="local"> Local test only · skip STUN and TURN</label>
+    <label><input type="checkbox" id="relay"> Allow TURN as a backup</label>
+    <section id="settings" hidden>
+      <p>Both people must opt in. At least one needs a TURN server. The provider sees network addresses, even if a direct path wins. Playback messages stay encrypted.</p>
+      <label for="server">TURN server JSON · leave blank to use only your friend’s relay</label>
+      <input id="server" type="password" autocomplete="off" maxlength="8192" placeholder='{"urls":"turn:…","username":"…","credential":"…"}'>
+      <label><input type="checkbox" id="remember"> Remember on this device (not encrypted)</label>
+      <button class="link" id="forget" hidden>Forget saved relay</button>
+    </section>
+  </div>
   <section id="start" hidden>
     <button id="create">Create invitation</button>
   </section>

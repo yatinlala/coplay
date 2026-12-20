@@ -1,6 +1,6 @@
 # Coplay
 
-A direct, two-person watch party extension for Peacock. Each person streams from
+A direct-first, two-person watch party extension for Peacock. Each person streams from
 their own account. Either can play, pause or seek and both follow. When one gets
 an ad the other waits, and both continue together afterwards. Tested on live
 Peacock between two computers on one network, and on two simulated home networks;
@@ -44,12 +44,33 @@ Good to know:
 - Codes expire after ten minutes. They contain connection credentials and
   possibly IP addresses, so only send them to the person you're watching with in
   a private chat. Coplay checks that the other side has the codes, not who it is.
-- There is no server or relay. Google STUN (`stun.l.google.com:19302`) sees your
+- Pairing uses no signaling server. Direct only by default. Google STUN (`stun.l.google.com:19302`) sees your
   network address during pairing unless **Local test only** is on. Some
   routers and firewalls don't allow a direct connection; Coplay then says so.
   Trying a phone hotspot on one side usually tells whether that's the cause.
 - The encrypted connection carries playback position, controls and the ID of the
   video, nothing else.
+
+## Optional TURN backup
+
+If direct pairing fails, start over with **Allow TURN as a backup** checked
+on both sides. At least one person must paste a trusted provider's **client**
+credentials as a single JSON object. The other can leave the field blank.
+
+```json
+{"urls":"turn:relay.example.org:3478","username":"example","credential":"example"}
+```
+
+`urls` can also be a list of `turn:` or `turns:` URLs. Never paste an API key
+or a TURN shared secret. **Remember on this device** stores client credentials
+unencrypted in this browser profile when creating or joining. **Forget saved
+relay** removes them. Expiring credentials still need replacement.
+
+Chrome gathers direct and relay candidates together, normally preferring direct.
+The provider can see network addresses and allocate resources even if direct
+wins. The pairing window and popup show the selected path. TURN carries only
+encrypted WebRTC traffic, never Peacock video. Coplay includes no public TURN
+credentials. Local test mode disables both TURN and STUN.
 
 ## Tests
 
@@ -76,8 +97,8 @@ The browser tests need Chromium:
 - `tests/hidden.spec.js` hides one side's tab, without Playwright's overrides.
   `HIDDEN=14` covers Chrome's stricter throttling after five minutes.
 - `npm run test:network` puts each browser in its own home network behind a NAT
-  router, with no root needed (Linux, `ip`, `nft`, `tc`): delay, loss, cut lines,
-  Wi-Fi going away, routers that allow no direct connection. `tests/network/lab.sh`
+  router, with no root needed (Linux, `ip`, `nft`, `tc`, `coturn`): delay, loss, cut lines,
+  Wi-Fi going away, blocked direct routes and TURN backup. `tests/network/lab.sh`
   can run any command in there.
 
 The host orders commands from either person. Both players prepare at a shared
