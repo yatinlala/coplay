@@ -1,9 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { build } from 'vite';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { executablePath } from './browser.js';
 import { scheduler } from './clock.js';
 import { installSim } from './peacock-sim.js';
+import { model } from './sim/model.js';
 import { network } from './sim/network.js';
 import { run } from './sim/world.js';
 import { scenario, shrink } from './sim/scenario.js';
@@ -16,10 +18,7 @@ test('shrinking keeps the failure property and original event times', async () =
 });
 
 test.use({launchOptions: {executablePath}});
-test('two packaged sessions: deterministic replay, safety and recovery', async ({page}) => {
-  const first = Number(process.env.SIM_SEED ?? 0), count = Number(process.env.SIM_COUNT ?? 8);
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count) || count < 1) throw Error('Invalid seed or count');
-  test.setTimeout(60000 + count * 5000);
+async function harness(page) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<body></body>'}));
@@ -28,12 +27,24 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
     bundle: await readFile('build/extension/content.js', 'utf8'), fixture: installSim.toString(),
     manifest: JSON.parse(await readFile('build/extension/manifest.json', 'utf8')),
   });
-  await page.addScriptTag({content: `${scheduler}\n${network}`});
-  const execute = async input => {
+  await page.addScriptTag({content: `${scheduler}\n${network}\n${model}`});
+  return async input => {
     const result = await page.evaluate(run, input);
     expect(errors).toEqual([]);
     return result;
   };
+}
+
+// Seed 567: a queued correction after buffering sought straight onto the break.
+const bufferedBreak = {latency: 67, skew: 37570, players: [{at: 20, seekMs: 85}, {at: 20, seekMs: 223, hideAfter: 2, zero: 551, breaks: [{at: 28, length: 9}]}],
+      events: [{at: 5000, side: 'host', action: 'play'}, {at: 8715, action: 'outage', ms: 5274},
+        {at: 10500, side: 'guest', action: 'buffer', ms: 1268}]};
+
+test('two packaged sessions: deterministic replay, safety and recovery', async ({page}) => {
+  const first = Number(process.env.SIM_SEED ?? 0), count = Number(process.env.SIM_COUNT ?? 8);
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count) || count < 1) throw Error('Invalid seed or count');
+  test.setTimeout(60000 + count * 5000);
+  const execute = await harness(page);
   // Independent intent oracles: equal but wrong positions/modes must fail too.
   const base = {latency: 45, skew: 31000, players: [{at: 20}, {at: 20}]};
   const outage = {at: 8000, action: 'outage', ms: 12000};
@@ -57,6 +68,11 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 9086, action: 'outage', ms: 9964}]}, // 159
     {latency: 73, skew: 35451, players: [{at: 20, seekMs: 246, breaks: [{at: 28, length: 8}]}, {at: 20, seekMs: 216, breaks: [{at: 28, length: 3}]}],
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 10363, action: 'outage', ms: 8532}]}, // 396
+    bufferedBreak,
+    // 819: buffering sent the guest back across a short watched break.
+    {latency: 147, skew: 23340, players: [{at: 20, seekMs: 109}, {at: 20, seekMs: 271, hideAfter: 2, zero: 224, breaks: [{at: 28, length: 3}]}],
+      events: [{at: 5000, side: 'host', action: 'play'}, {at: 8797, action: 'outage', ms: 9753},
+        {at: 10500, side: 'host', action: 'buffer', ms: 2958}]},
   ]) {
     const recovery = await execute(input);
     expect(recovery.failure, JSON.stringify(recovery)).toBeUndefined();
@@ -70,5 +86,34 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
       throw Error(`${result.failure} ${revision} SIM_SEED=${seed} SIM_COUNT=1 npm run sim\n${JSON.stringify(reduced)}\n${JSON.stringify(await execute(reduced))}`);
     }
     if (seed === first) expect(await execute(input)).toEqual(result);
+  }
+});
+
+// Rebuild in memory, never overwrite the extension under test. A timeout or
+// an unrelated exception does not count as killing the mutant.
+test('the checker rejects wrong consensus, ad controls and timer leaks', async ({page}) => {
+  const execute = await harness(page);
+  const race = {players: [{at: 20}, {at: 20}], latency: 60, skew: 500, ordered: true, events: [
+    {at: 5000, action: 'outage', ms: 5000},
+    {at: 5500, side: 'guest', action: 'seek', to: 210},
+    {at: 6000, side: 'host', action: 'seek', to: 80},
+  ]};
+  const ads = scenario(0);
+  for (const input of [race, ads]) expect((await execute(input)).failure).toBeUndefined();
+  for (const [path, before, after, input, failure] of [
+    ['sync/engine.ts', 'return command(m.intent);', "return command({action: 'seek', position: target});", race, 'L2:seek'],
+    ['adapters/peacock/player.ts', "note('ad (entry, settle)', entry, settle);", 'video.pause();', ads, 'S1:host:pause'],
+    ['sync/engine.ts', 'if (snapshot.playing && age > Math.max(500, timing.rtt)) return;', '', bufferedBreak, 'S1:guest:ad replay'],
+    ['extension/session.ts', 'clearInterval(monitor);', '', race, 'L8:timer leak'],
+  ]) {
+    const [{output}] = await build({configFile: false, logLevel: 'error', build: {
+      write: false, lib: {name: 'mutant', entry: 'src/extension/content.ts', formats: ['iife']},
+    }, plugins: [{name: 'mutate', enforce: 'pre', transform(code, id) {
+      if (!id.endsWith('/src/' + path)) return;
+      expect(code.split(before)).toHaveLength(2);
+      return code.replace(before, after);
+    }}]});
+    await page.evaluate(code => { window.bundle = code; }, output[0].code);
+    expect((await execute(input)).failure, path).toBe(failure);
   }
 });

@@ -11,7 +11,22 @@ export function scenario(seed) {
   const events = [{at: 5000, side: 'host', action: 'play'}];
   const cut = 7000 + Math.floor(net(3500));
   events.push({at: cut, action: 'outage', ms: 500 + Math.floor(net(9500))});
-  if (!ad) {
+  if (ad && seed % 2) {
+    // A player stalls just before a natural break while the link is down.
+    const side = user() < .5 ? 'host' : 'guest';
+    events.push({at: 10500, side, action: 'buffer', ms: 300 + Math.floor(user(3300))});
+    for (const p of players) {
+      p.hideAfter = 2;
+      p.zero = 150 + Math.floor(player(800));
+    }
+  } else if (!ad && seed % 4 === 1) {
+    // Competing seeks on both paused players. Vary which wins at the host.
+    events.length = 0;
+    events.push({at: cut, action: 'outage', ms: 3000});
+    const guest = cut + 300;
+    events.push({at: guest, side: 'guest', action: 'seek', to: 200 + Math.floor(user(100))},
+      {at: guest + (user() < .5 ? 100 : 3900), side: 'host', action: 'seek', to: 40 + Math.floor(user(100))});
+  } else if (!ad) {
     let at = 6500;
     for (let i = 0; i < 6; i++) {
       at += Math.floor(user(1800));
@@ -20,7 +35,7 @@ export function scenario(seed) {
       events.push({at, side, action, ...(action === 'seek' && {to: 40 + Math.floor(user(350))})});
     }
   }
-  return {players, latency: 10 + Math.floor(net(150)), skew: Math.floor(player(100000)), events: events.sort((a,b) => a.at - b.at)};
+  return {ordered: !ad, players, latency: 10 + Math.floor(net(150)), skew: Math.floor(player(100000)), events: events.sort((a,b) => a.at - b.at)};
 }
 
 // Delta debugging over absolute-time inputs, keeping the original failure ID.

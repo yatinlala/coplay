@@ -50,16 +50,23 @@ DRM and ads on the live service still require independent acceptance tests.
 ## What the browser simulator checks today
 
 `tests/sim/scenario.js` generates outages, varying propagation and seek delays,
-clock offsets, and either competing controls or natural one-sided/unequal ads.
+clock offsets, and either competing controls or natural one-sided/unequal ads
+with optional buffering and early countdown disappearance.
 `tests/sim.spec.js` also supplies hand-written histories for buffering,
-replacement, and deliberate pause/seek commands during a partition. Seeds 159
-and 396 are pinned as explicit histories, not calls into the changing generator.
+replacement, and deliberate pause/seek commands during a partition. Seeds 159,
+396, 567 and 819 are pinned as explicit histories, not calls into the changing generator.
 
 `tests/sim/world.js` checks the fixture's operation log, old-player calls,
 actual ad state, raw-to-content mapping, and remaining timer count after teardown.
 Every 250 ms it compares both reported positions with fixture truth and each
 other. Require five continuous seconds within 250 ms with correct progression
-within 60 seconds of the last disturbance. Fixed histories additionally check
-specific intent outcomes. Random competing controls currently check convergence,
-not a full independent reconstruction of the host's order. Timer counts do not
-prove absence of retained objects; live memory profiling is still separate.
+within 60 seconds of the last disturbance. For generated ad-free runs,
+`tests/sim/model.js` orders effective native controls by their simulated arrival
+at the host. It predicts final play/pause and the destination of a seek while
+paused, not exact elapsed playback after a play. It assumes the initial paused
+players and fixed propagation delay of these scenarios, not arbitrary networks.
+
+In-memory mutations must fail for the intended reason: accepting the older
+seek, touching an ad, extrapolating a stale snapshot onto a break, or leaving
+a monitor alive. The Chromium soak separately checks post-GC resource counts
+across repeated sessions. These budgets cannot rule out slow leaks.

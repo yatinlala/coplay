@@ -8,7 +8,7 @@ export async function run(input) {
   const time = () => clock.now() - 1000;
   let back = 0;
   const net = network(clock, () => Math.max(input.latency, back - time()));
-  const sides = [], history = [], retired = [];
+  const sides = [], history = [], retired = [], intents = [];
   function side(name, options, skew) {
     const frame = document.createElement('iframe');
     document.body.append(frame);
@@ -37,7 +37,7 @@ export async function run(input) {
     }
     sides.push({name, frame, sim, send, code});
   }
-  const fail = failure => ({failure, time: time(), history: history.slice(-8), calls: sides.map(s => s.sim.log.slice(-6))});
+  const fail = failure => ({failure, time: time(), intents, history: history.slice(-8), calls: sides.map(s => s.sim.log.slice(-6))});
   try {
     side('host', input.players[0], 0);
     side('guest', input.players[1], input.skew);
@@ -46,7 +46,7 @@ export async function run(input) {
     const offer = await host.code('create', 'offer');
     await host.send('accept', await guest.code('join', 'answer', offer));
     for (const e of input.events) clock.timer(() => {
-      if (e.action === 'outage') { back = Math.max(back, time() + e.ms); return; }
+      if (e.action === 'outage') { intents.push(e); back = Math.max(back, time() + e.ms); return; }
       const side = sides.find(s => s.name === e.side);
       const {sim, frame} = side;
       switch (e.action) {
@@ -57,8 +57,11 @@ export async function run(input) {
           break;
         }
         case 'buffer': sim.buffer(e.ms); break;
-        case 'seek': sim.user.pick(e.to); break;
-        case 'play': case 'pause': sim.user[e.action](); break;
+        case 'seek': intents.push(e); sim.user.pick(e.to); break;
+        case 'play': case 'pause':
+          if (sim.paused === (e.action === 'play')) intents.push(e);
+          sim.user[e.action]();
+          break;
         default: throw Error('Unknown action ' + e.action);
       }
     }, e.at);
@@ -90,9 +93,10 @@ export async function run(input) {
     if (natural && sides.some(s => s.sim.breaks.some(b => !b.watched))) return fail('L3:missed break');
     if (stable < 5000) return fail('L1:convergence');
 
-    const expected = input.expected ?? (natural ? 'playing' : undefined);
+    const {expected, target} = input.ordered ? model(intents, input.latency) : input;
+    if (natural && history.at(-1)[1] !== 'playing') return fail('L3:resume');
     if (expected && history.at(-1)[1] !== expected) return fail('L2:mode');
-    if (input.target !== undefined && sides.some(s => Math.abs(s.sim.content() - input.target) >= .25)) return fail('L2:seek');
+    if (target !== undefined && sides.some(s => Math.abs(s.sim.content() - target) >= .25)) return fail('L2:seek');
     for (const s of sides) await s.send('disconnect');
     // A final pause belongs to teardown. Nothing may run afterwards.
     const counts = sides.map(s => s.sim.log.length);

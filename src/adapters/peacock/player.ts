@@ -356,7 +356,7 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
     normalSpeed();
     // Peacock jumps over a break that was already watched. Not a user's seek,
     // and the scrubber lags behind by about a second.
-    if (!ad && chosen === undefined && offset !== undefined && video.currentTime - before > 5
+    if (!ad && chosen === undefined && offset !== undefined && video.currentTime - before >= 1.5
         && Math.abs(shown - (before - offset)) < 3) {
       if (now - pressed < 1500) return doubt(shown, before - offset);
       enterAd(before - offset);

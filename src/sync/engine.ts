@@ -197,6 +197,9 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     const state = player.read();
     if (!state.ready || state.phase !== 'content') return;
     const age = clock.now() + timing.offset - snapshot.at;
+    // After an outage queued snapshots describe playback before the stall.
+    // Wait for a fresh observation instead of seeking to an extrapolated time.
+    if (snapshot.playing && age > Math.max(500, timing.rtt)) return;
     const expected = snapshot.position + (snapshot.playing ? Math.max(0, age) / 1000 : 0);
     const delta = expected - state.position;
     // A seek costs about as much time as it gains. Small errors are better
