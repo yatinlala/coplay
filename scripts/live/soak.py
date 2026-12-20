@@ -16,7 +16,11 @@ def js(code,timeout=60):
     try: return json.loads(d)
     except Exception: return d
 def state():
-    return js('const[x,y]=await Promise.all([store.read(store.A),store.read(store.B)]);return JSON.stringify([x,y,await store.stat()])')
+    # Over Wi-Fi an answer can come seconds late; then the readings don't belong together.
+    for _ in range(5):
+        r=js('const t=Date.now(),[x,y]=await Promise.all([store.read(store.A),store.read(store.B)]),s=await store.stat();return JSON.stringify([[x,y,s],Date.now()-t])')
+        if r[1]<700: break
+    return r[0]
 def settle(want,limit=90):
     """until both report the same steady mode; ads get extra time"""
     t=time.time(); ok=t; adtime=0; sawad=False; nudged=0
@@ -41,6 +45,7 @@ def press(w,id,quiet=False):
         if not quiet: say('  press failed',w,id,str(e)[:100]); 
         raise
 def picture():
+    if TWO: return 'dark' # vm.sh sees only the VM's screen
     subprocess.run(['./vm.sh','move','.5','.285']); time.sleep(.2)
     subprocess.run(['./vm.sh','shot','soak']); 
     v=[]
@@ -62,7 +67,7 @@ def heal():
             if y['ad']=='held': press('AB'[i],'play-button',quiet=True)
         time.sleep(1)
     return 'playing'
-bad=0; want='playing' if state()[2][0]['sync']=='playing' else 'paused'; ads=0; gaps=[]
+TWO=js('return !!store.panels'); bad=0; want='playing' if state()[2][0]['sync']=='playing' else 'paused'; ads=0; gaps=[]
 def keep(n):
     time.sleep(.2)
     for i in (0,1):
@@ -86,13 +91,13 @@ for n in range(N):
         elif act=='cross': js("await Promise.all([store.btn(store.A,'seek-forward-button'),store.btn(store.B,'seek-rewind-button')]);return 1")
         elif act=='resync': js(f"await store.ask({'AB'.index(w)},{{action:'sync'}});return 1")
         elif act=='offline':
-            js(f"const c=await context.newCDPSession(store.{w});await c.send('Network.enable');await c.send('Network.emulateNetworkConditions',{{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0}});await wait({rnd.randint(2,20)*1000});await c.send('Network.emulateNetworkConditions',{{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}});await c.detach();return 1")
+            js(f"const c=await store.{w}.context().newCDPSession(store.{w});await c.send('Network.enable');await c.send('Network.emulateNetworkConditions',{{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0}});await wait({rnd.randint(2,20)*1000});await c.send('Network.emulateNetworkConditions',{{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1}});await c.detach();return 1")
     except Exception as e:
         x=state(); say(n,w,desc,'ACTION FAILED',str(e)[:120],json.dumps(x[2]))
         if any(q['ad'] for q in x[2]): want='playing'
     time.sleep(.6); err,ad,took=settle(want); ads+=ad
     if err and 'TIMEOUT' in err and state()[2][0]['sync'] in ('playing','paused'): want=state()[2][0]['sync']
-    if err: keep(n); bad+=1; say(n,w,desc,'!!',err); subprocess.run(['./vm.sh','shot',f'bad{seed}_{n}'])
+    if err: keep(n); bad+=1; say(n,w,desc,'!!',err); TWO or subprocess.run(['./vm.sh','shot',f'bad{seed}_{n}'])
     if err and 'STOPPED' in err:
         try: js("await store.ask(0,{action:'sync'});return 1"); time.sleep(3); err,_,_=settle(want); say('  after resync',err); 
         except Exception as e: say('  resync failed',e)

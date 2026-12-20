@@ -36,7 +36,7 @@ sharing. Test each behavior before checking it off.
 - [x] Playwright isolated-world test of `src/adapters/peacock-seek.ts` on
       Windows Chrome. At seeked, content 975/965 → raw 1035.060/1025.060.
       UI ticked +1 s during each 1.2 s paused interval, raw stayed fixed.
-      Do not use slider alone for drift, or auto-play to fix UI. See HANDOFF.md.
+      Do not use slider alone for drift, or auto-play to fix UI. See `docs/live-testing.md`.
 - [x] Peacock Player (`src/adapters/peacock-player.ts`), live in an isolated
       world: subsecond seeks paused, playing (<1 s correction) and across the watched
       break landed within 0.02 s in 70–381 ms; no false user intents.
@@ -112,7 +112,8 @@ sharing. Test each behavior before checking it off.
       tab-bound pairing page show status, autoplay errors, resync and disconnect.
 - [x] Wait for a stalled video instead of playing on. Start again by itself after
       an outage and when both open the next episode.
-- [x] Packaged extension in two profiles and two live Peacock windows.
+- [x] Packaged extension in two profiles, two live Peacock windows, and live on
+      two computers on one network.
 - [ ] Live Peacock on two networks.
 
 ## 5. Ads

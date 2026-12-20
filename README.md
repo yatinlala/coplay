@@ -1,13 +1,11 @@
 # Finger
 
-See [HANDOFF.md](HANDOFF.md) for live test automation and project status.
-
 A direct, two-person watch party extension for Peacock. Each person streams from
 their own account. Either can play, pause or seek and both follow. When one gets
-an ad the other waits, and both continue together afterwards. Tested with two
-live Peacock windows on one machine and on two simulated home networks; not yet
-across two real ones.
-See [TODO.md](TODO.md).
+an ad the other waits, and both continue together afterwards. Tested on live
+Peacock between two computers on one network, and on two simulated home networks;
+not yet across two real ones. See [TODO.md](TODO.md) for the plan and
+[docs/live-testing.md](docs/live-testing.md) for tests on live Peacock.
 
 ## Watch together
 
@@ -22,7 +20,7 @@ Both people need the **same version** of Finger and their own Peacock login.
    pastes the answer and clicks **Connect**. Leave **Local test only** unchecked.
 4. Use Peacock's own controls. Finger shows a line over the video while it waits
    for something. Closing the pairing window doesn't end the party, but reloading
-   or closing the Peacock tab does.
+   or closing the Peacock tab does, and so does closing the laptop's lid.
 
 Good to know:
 

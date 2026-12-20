@@ -4,6 +4,7 @@ test-results/
 playwright-report/
 finger*.zip
 finger-trace*.json
+local/
 scripts/live/sock
 scripts/live/*.log
 scripts/live/*.json
