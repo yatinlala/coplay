@@ -5,7 +5,7 @@ import type { Clock } from './sync/contracts';
 import { decode } from './transport/bundle';
 import { peacock as player } from './adapters/peacock';
 import { diagnostics } from './diagnostics';
-import { note, report } from './report';
+import { note, report } from './diagnostics/report';
 import { describe } from './status';
 import { overlay } from './overlay';
 

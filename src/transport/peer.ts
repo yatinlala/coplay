@@ -1,6 +1,6 @@
 import type { Transport } from '../sync/contracts.ts';
 import { decode, encode, lifetime, type Bundle } from './bundle';
-import { note } from '../report';
+import { note } from '../diagnostics/report.ts';
 
 // Silence after which the link counts as interrupted, and how long to keep trying.
 const quiet = 7000;
