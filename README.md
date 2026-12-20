@@ -121,7 +121,7 @@ With system Chromium, skip the browser download and run
 intercepts the Peacock URL
 locally and tests generated video plus host-only WebRTC in two fresh profiles.
 It opens the popup document in a separate tab targeting the fixture; it does
-not log in or test DRM. Screenshots are in `build/tests/`.
+not log in or test DRM. Screenshots are in `.local/test-results/browser/`.
 
 To build without testing, run `npm run build`. In Chrome’s **Load unpacked**
 chooser, select `build/extension/`. To transfer it, zip the contents of that

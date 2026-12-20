@@ -3,7 +3,7 @@
   "version": "0.5.3",
   "description": "",
   "scripts": {
-    "test": "npm run typecheck && npm run test:sync && npm run build && playwright test --output build/tests tests/*.spec.js",
+    "test": "npm run typecheck && npm run test:sync && npm run build && playwright test --output .local/test-results/browser tests/*.spec.js",
     "build": "vite build",
     "typecheck": "tsc",
     "test:sync": "node --test tests/sync.js tests/regress.js tests/wiring.js tests/fuzz.js tests/report.js",
