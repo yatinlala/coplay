@@ -35,24 +35,30 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
     return result;
   };
   // Independent intent oracles: equal but wrong positions/modes must fail too.
-  const base = {...scenario(1), players: [{at: 20}, {at: 20}]};
+  const base = {latency: 45, skew: 31000, players: [{at: 20}, {at: 20}]};
   const outage = {at: 8000, action: 'outage', ms: 12000};
   for (const side of ['host', 'guest']) {
     const seek = {at: 9000, side, action: 'seek', to: 143};
     const paused = await execute({...base, events: [outage, seek], expected: 'paused', target: seek.to});
     expect(paused.failure, JSON.stringify(paused)).toBeUndefined();
     const play = {at: 5000, side, action: 'play'};
+    const stalled = await execute({...base, events: [play, {at: 8000, side, action: 'buffer', ms: 4000}], expected: 'playing'});
+    expect(stalled.failure, JSON.stringify(stalled)).toBeUndefined();
+    const replaced = await execute({...base, events: [{at: 6000, side, action: 'replace'}], expected: 'paused'});
+    expect(replaced.failure, JSON.stringify(replaced)).toBeUndefined();
     const pause = {at: 9500, side, action: 'pause'};
     const stopped = await execute({...base, events: [play, outage, pause], expected: 'paused'});
     expect(stopped.failure, JSON.stringify(stopped)).toBeUndefined();
   }
-  const ads = await execute({...scenario(0), expected: 'playing'});
-  expect(ads.failure, JSON.stringify(ads)).toBeUndefined();
-  // Seed 159: a queued snapshot moves the guest ahead just before the host
-  // sends both back to the exact position measured after a guest-only ad.
-  // Seed 396: both sides have breaks, with slightly different resume times.
-  for (const seed of [159, 396]) {
-    const recovery = await execute({...scenario(seed), expected: 'playing'});
+  // Freeze the histories independently of future generator changes. Queued
+  // snapshots took the guest past the measured landing before the host's cue.
+  for (const input of [
+    {latency: 77, skew: 63330, players: [{at: 20, seekMs: 176}, {at: 20, seekMs: 272, breaks: [{at: 28, length: 4}]}],
+      events: [{at: 5000, side: 'host', action: 'play'}, {at: 9086, action: 'outage', ms: 9964}]}, // 159
+    {latency: 73, skew: 35451, players: [{at: 20, seekMs: 246, breaks: [{at: 28, length: 8}]}, {at: 20, seekMs: 216, breaks: [{at: 28, length: 3}]}],
+      events: [{at: 5000, side: 'host', action: 'play'}, {at: 10363, action: 'outage', ms: 8532}]}, // 396
+  ]) {
+    const recovery = await execute(input);
     expect(recovery.failure, JSON.stringify(recovery)).toBeUndefined();
   }
   for (let seed = first; seed < first + count; seed++) {

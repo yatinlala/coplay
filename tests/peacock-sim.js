@@ -100,7 +100,8 @@ export function installSim(clock, skew = 0) {
     const shown = () => Math.max(0, Math.floor(content(t)) + wrong + ahead);
     let ahead = 0, prev = t, wrongSince = 0;
     slider(shown());
-    setInterval(() => {
+    const playback = setInterval(() => {
+      if (readyState < 3) return;
       const step = .01 * v.playbackRate;
       if (!paused && !seeking && !ended) { t += step; if (t >= duration) { t = duration; ended = true; paused = true; fire('pause'); fire('ended'); } }
       if (ad) {
@@ -121,7 +122,7 @@ export function installSim(clock, skew = 0) {
       }
       if (!seeking) prev = t;
     }, 10);
-    setInterval(() => {
+    const display = setInterval(() => {
       if (!s?.isConnected || dragging || ad) return;
       if (wrong && s.value !== '0') { wrongSince += 1; if (wrongSince > 19) wrong = wrongSince = 0; }
       ahead = paused && o.tick ? (ahead + 1) % 22 : 0;
@@ -133,6 +134,12 @@ export function installSim(clock, skew = 0) {
     return {
       v, log, violations, breaks, raw, content: () => content(t), time: () => t,
       silent: () => !ad && breaks.some(b => t > b.raw + .05 && t < b.raw + b.length - .05),
+      buffer(ms) {
+        readyState = 2;
+        fire('waiting');
+        setTimeout(() => { readyState = 4; fire('canplay'); }, ms);
+      },
+      dispose() { clearInterval(playback); clearInterval(display); v.remove(); },
       hole: content => { o.hole = raw(content); },
       inAd, hidden: () => !!ad?.hidden, get paused() { return paused; }, seeking: () => seeking !== null, slider: () => s,
       // The player hops over a stall by itself while the scrubber has rounded up.
