@@ -36,7 +36,7 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
   starting = true;
   syncError = '';
   // A restart pauses both players first; carry on as before it.
-  const resume = engine?.status().desired || undefined;
+  const before = engine?.status().desired;
   engine = undefined;
   try {
     // People often pair before opening a video or during its first ads.
@@ -56,6 +56,9 @@ async function startSync(current: Peer, role: 'host' | 'guest') {
       const unlisten = ready.onIntent(listener);
       return () => { unlisten(); ready.close(); };
     }};
+    // A new player for the same video starts by itself. That is nobody's wish to play.
+    const replaced = used && used.video !== player.video() && used.content === contentId();
+    const resume = before || (replaced ? before : undefined);
     engine = synchronize(role, held, current.transport(), clock, resume);
     if (interrupted) engine.play();
     interrupted = false;
@@ -104,7 +107,8 @@ setInterval(() => {
     overlay(status.text, !status.away && !status.lost && !status.ad && ['playing', 'paused'].includes(status.sync));
   } else if (paired && status.phase === 'closed') {
     ended ||= now;
-    overlay(now - ended < 20000 ? `${status.error || 'Disconnected'} · no longer in sync` : '', false);
+    // While it's paused, people still wonder why, e.g. after opening the lid.
+    overlay(now - ended < 20000 || player.video()?.paused ? `${status.error || 'Disconnected'} · no longer in sync` : '', false);
   } else {
     paired = false;
     overlay('', false);

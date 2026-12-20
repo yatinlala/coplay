@@ -92,6 +92,7 @@ export async function wiring({ready = () => 200} = {}) {
     self.make = async () => {
       self.open++;
       await new Promise(done => timer(done, ready(name)));
+      if (self.autoplay) { freeze(); v.playing = true; self.autoplay = false; } // a new player
       const go = to => { self.controlled++; if (to > self.limit) throw new Error('Invalid Peacock content position'); freeze(); v.position = to; v.seeking = true; timer(() => { freeze(); v.seeking = false; }, 100); };
       const pause = () => { self.controlled++; freeze(); v.playing = false; };
       return {read, onIntent: fn => { listener = fn; return () => { listener = undefined; }; }, pause, seek: go,
@@ -292,6 +293,46 @@ test('a pause caused by the error page does not leave both paused afterwards', a
     self.video.phase = 'content';
     await w.advance(9000);
     assert.match(await w.modes(), person ? /^paused\/paused/ : /^playing\/playing/, `${name} ${person}`);
+  }
+});
+
+test('a paused party stays paused when Peacock brings a new player that starts by itself', async () => {
+  for (const name of ['host', 'guest']) for (const next of [false, true]) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.guest.user('play');
+    await w.advance(3000);
+    w.host.user('pause');
+    await w.advance(10000);
+    const self = w[name], other = w[name === 'host' ? 'guest' : 'host'];
+    self.element = undefined;
+    self.away = true;
+    self.video.phase = 'unknown';
+    await w.advance(16000);
+    self.element = {};
+    self.away = false;
+    self.video.phase = 'content';
+    self.autoplay = true;
+    if (next) { self.content = other.content = '/next'; other.autoplay = true; }
+    await w.advance(12000);
+    // Another episode was opened to be watched, though.
+    assert.match(await w.modes(), next ? /^playing\/playing/ : /^paused\/paused/, `${name} ${next}`);
+  }
+});
+
+test('says which side went to sleep', async () => {
+  for (const name of ['host', 'guest']) {
+    const w = await wiring();
+    await w.advance(5000);
+    const pc = pcs.at(name === 'host' ? -2 : -1), other = pc.channel.other;
+    // Chrome itself closes connections when the computer sleeps.
+    pc.signalingState = pc.channel.readyState = other.readyState = 'closed';
+    pc.channel.onclose(); other.onclose();
+    await w.advance(1000);
+    const own = await w[name].status(), their = await w[name === 'host' ? 'guest' : 'host'].status();
+    assert.match(own.error, /this computer/i);
+    assert.match(their.error, /other side/);
+    assert.match(await w.modes(), /closed\/closed$/);
   }
 });
 

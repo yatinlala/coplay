@@ -54,11 +54,14 @@ export function installSim() {
       t = Math.min(Math.max(0, to), duration); ended = false;
       const me = ++seq; seeking = me;
       fire('seeking');
+      // Seen live: Peacock never loads a small piece missing just before its buffer.
+      if (o.hole && to < o.hole) { if (to > o.hole - 1) return; o.hole = undefined; }
       setTimeout(() => { if (seeking === me) { seeking = null; fire('seeked'); } }, o.seekMs);
     }
     const def = (k, get, set) => Object.defineProperty(v, k, {configurable: true, get, set});
     def('currentTime', () => t, x => { guard('raw ' + x.toFixed(3)); move(x); });
     def('paused', () => paused); def('seeking', () => seeking !== null); def('ended', () => ended);
+    def('buffered', () => ({length: 1, start: () => o.hole ?? 0, end: () => t + 30}));
     def('readyState', () => seeking ? 1 : readyState); def('duration', () => duration);
     v.play = async () => { guard('play'); if (paused) { paused = false; fire('play'); if (ad?.hidden) setTimeout(() => enter(ad.b), 60); } };
     v.pause = () => { guard('pause'); if (!paused) { paused = true; fire('pause'); } };
@@ -143,6 +146,7 @@ export function installSim() {
     return {
       v, log, violations, breaks, raw, content: () => content(t), time: () => t,
       silent: () => !ad && breaks.some(b => t > b.raw + .05 && t < b.raw + b.length - .05),
+      hole: content => { o.hole = raw(content); },
       inAd, hidden: () => !!ad?.hidden, get paused() { return paused; }, seeking: () => seeking !== null, slider: () => s,
       // The player hops over a stall by itself while the scrubber has rounded up.
       stutter: by => { s.value = Math.ceil(content(t)); move(t + by); },

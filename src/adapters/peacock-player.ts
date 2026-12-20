@@ -134,6 +134,27 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     seekPeacock(target);
   }
 
+  // Peacock loads whole pieces, and never fetches one when the target lies just
+  // before what is loaded: the seek hangs for good, even after a resync. Seen live
+  // on a new player after an outage. Further back it does load, so go there first.
+  let unstuck = 0;
+  function stuck() {
+    if (!goal || goal.coarse || !video.seeking || unstuck === 3 || performance.now() - goal.at! < 3000) return false;
+    for (let i = 0; i < video.buffered.length; i++) {
+      const gap = video.buffered.start(i) - video.currentTime;
+      if (gap > 0 && gap < 1.5) return ui() !== undefined;
+    }
+    return false;
+  }
+
+  function unstick() {
+    const { position: exact, user } = goal!;
+    const target = Math.max(0, Math.floor(exact) - 4 * ++unstuck);
+    note('stuck, going back first (target, back)', target, exact + offset!);
+    goal = {position: target, coarse: true, back: exact + offset!, user: user ?? {from: exact}, at: performance.now()};
+    seekPeacock(target);
+  }
+
   function check() {
     if (peacock.video() !== video) {
       ad = goal = undefined;
@@ -154,6 +175,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
       goal = undefined;
       return;
     }
+    if (stuck()) return unstick();
     // The trial seek did nothing, or ran into a break itself and the next one did
     // nothing: this is an ad waiting for play.
     if (goal?.user?.near !== undefined && video.paused && !video.seeking && performance.now() - goal.at! > 1500) waiting();
@@ -198,6 +220,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
   function finish() {
     const user = goal?.user ?? (ad?.user ? {} : undefined);
     goal = ad = undefined;
+    unstuck = 0;
     if (user) report(user.from);
   }
 
@@ -247,7 +270,7 @@ export async function peacockPlayer(): Promise<Player & { close(): void }> {
     const raw = Math.min(target + offset!, video.duration);
     note('fine (target, raw)', target, raw);
     picked = undefined;
-    goal = {position: raw - offset!, coarse: false, user};
+    goal = {position: raw - offset!, coarse: false, user, at: performance.now()};
     video.currentTime = raw;
   }
 

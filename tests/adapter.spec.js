@@ -258,6 +258,27 @@ test('video replaced or error screen: never reports an endless ad, never seeks t
   for (const x of r) expect.soft(x).toEqual({mode: x.mode, phase: 'unknown', touched: []});
 });
 
+test('a seek just before the loaded part gets unstuck', async ({page}) => {
+  for (const playing of [false, true]) for (const breaks of [[], [{at: 50, length: 30.03, watched: true}], [{at: 98, length: 30.03, watched: true}]]) {
+    const r = await page.evaluate(async ([playing, breaks]) => {
+      const b = await begin({at: 100.9, breaks});
+      b.sim.v.buffered; b.sim.hole(100.6);
+      b.player.cue(100.4, playing);
+      if (playing) { b.player.seek(100.4); }
+      const took = await b.content(20000);
+      return b.end({took});
+    }, [playing, breaks]);
+    await test.step(`${playing} ${JSON.stringify(breaks)}`, () => {
+      expect.soft(r.took).not.toBe('TIMEOUT');
+      clean(r, {at: 100.4, within: playing ? 1.5 : .1});
+      expect.soft(r.intents).toEqual([]);
+    });
+  }
+  // Also while measuring, right after the new player appeared.
+  const r = await page.evaluate(async () => { const b = await begin({at: 100.4, hole: 100.6}); return b.end(); });
+  clean(r, {at: 100.4, within: .1});
+});
+
 test('stopping releases the player: no timer, listener or later seek', async ({page}) => {
   const r = await page.evaluate(async () => {
     const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 15}]});

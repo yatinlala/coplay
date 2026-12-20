@@ -171,10 +171,16 @@ export class Peer {
       return;
     }
     this.channel = channel;
-    channel.onclose = () => this.close('The other side left or lost the connection');
+    const pc = this.pc;
+    const gone = () => {
+      // Chrome closes every connection when the computer goes to sleep.
+      this.close(pc.signalingState === 'closed' ? 'This computer went to sleep, which ended the connection. Pair again.'
+        : 'The other side left or lost the connection');
+    };
+    channel.onclose = gone;
     channel.onerror = event => {
       note(`channel: ${(event as RTCErrorEvent).error?.message}`);
-      this.close('The other side left or lost the connection');
+      gone();
     };
     channel.onopen = () => {
       if (this.phase === 'closed') return;
