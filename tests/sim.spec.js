@@ -48,6 +48,13 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
   }
   const ads = await execute({...scenario(0), expected: 'playing'});
   expect(ads.failure, JSON.stringify(ads)).toBeUndefined();
+  // Seed 159: a queued snapshot moves the guest ahead just before the host
+  // sends both back to the exact position measured after a guest-only ad.
+  // Seed 396: both sides have breaks, with slightly different resume times.
+  for (const seed of [159, 396]) {
+    const recovery = await execute({...scenario(seed), expected: 'playing'});
+    expect(recovery.failure, JSON.stringify(recovery)).toBeUndefined();
+  }
   for (let seed = first; seed < first + count; seed++) {
     const input = scenario(seed);
     const result = await execute(input);

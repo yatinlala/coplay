@@ -233,7 +233,11 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
     if (now - ad.since >= ad.settle) measure(ad.user ? shown : ad.entry);
   }
 
+  // A delayed resync can send us back to the first second we measured after
+  // a break. Rounding it down for the scrubber may replay that break silently.
+  let postBreak: {position: number; offset: number} | undefined;
   function finish() {
+    if (ad && offset !== undefined) postBreak = {position: content(), offset};
     const user = (goal && 'user' in goal ? goal.user : undefined) ?? (ad?.user ? {} : undefined);
     goal = ad = undefined;
     unstuck = 0;
@@ -291,7 +295,9 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
   }
 
   function near(target: number) {
-    return offset !== undefined && (!goal || goal.kind === 'fine') && Math.abs(target - content()) < 1;
+    if (offset === undefined) return false;
+    if (postBreak?.offset === offset && target >= postBreak.position && target - postBreak.position < 1) return true;
+    return (!goal || goal.kind === 'fine') && Math.abs(target - content()) < 1;
   }
 
   function onSeeking() {
