@@ -86,6 +86,11 @@ The browser tests need Chromium:
   fixed intent tests. Failures print a reduced history for the same property.
   Set `CHROMIUM=/usr/bin/chromium` if using system Chromium.
 
+- `CYCLES=100 npm run soak` pairs, resyncs and disconnects the same two
+  Chromium tabs repeatedly on synthetic media. Post-GC heap, document, node
+  and listener counts go to `.local/test-results/soak/*/resources.jsonl`.
+  This checks for growth, not every kind of leak. No Peacock login required.
+
 - `tests/adapter.spec.js` runs the Peacock adapter against `tests/peacock-sim.js`,
   a scripted player that imitates behaviour recorded on live Peacock. `FUZZ=12000`
   widens its random sessions; `SEED=n SHOW=1` replays one and prints the trace.
