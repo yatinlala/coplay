@@ -1,31 +1,8 @@
+import { scheduler } from './clock.js';
 import { synchronize } from '../src/sync/engine.ts';
 
 export function party({ latency = 40, skew = 300000, playing = false, guestContent = 'movie' } = {}) {
-  let now = 0;
-  const queue = new Map();
-  let id = 0;
-  function after(ms, callback) {
-    const key = ++id;
-    queue.set(key, {at: now + ms, callback});
-    return () => queue.delete(key);
-  }
-  async function advance(ms) {
-    const end = now + ms;
-    let budget = 100000;
-    while (true) {
-      let first;
-      for (const [key, task] of queue) {
-        if (task.at <= end && (!first || task.at < first.at)) first = {key, ...task};
-      }
-      if (!first) break;
-      if (--budget === 0) throw new Error('Event loop did not settle');
-      now = first.at;
-      queue.delete(first.key);
-      first.callback();
-      await Promise.resolve();
-    }
-    now = end;
-  }
+  const {now, after, advance} = scheduler();
 
   function video(contentId) {
     let position = 20;
@@ -37,7 +14,7 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
     let cancelRate;
     function update(changes) {
       position = player.read().position;
-      since = now;
+      since = now();
       Object.assign(player, changes);
     }
     function assertContent() {
@@ -48,17 +25,17 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
       blocked: false, starts: [], seeks: [], pauses: [], adjusts: [],
       read() {
         const {contentId, phase, ready, playing} = player;
-        const elapsed = playing && ready && phase === 'content' ? rate * (now - since) / 1000 : 0;
+        const elapsed = playing && ready && phase === 'content' ? rate * (now() - since) / 1000 : 0;
         return {contentId, phase, ready, playing, position: position + elapsed};
       },
       onIntent(fn) { listener = fn; return () => { listener = undefined; }; },
       async play() {
         assertContent();
         if (player.blocked) throw new Error('Autoplay denied');
-        player.starts.push(now);
+        player.starts.push(now());
         update({playing: true});
       },
-      pause() { assertContent(); player.pauses.push(now); update({playing: false}); },
+      pause() { assertContent(); player.pauses.push(now()); update({playing: false}); },
       adjust(seconds) {
         assertContent();
         player.adjusts.push(seconds);
@@ -94,7 +71,7 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         cancelSeek?.();
         update({ready: false});
         position = to;
-        cancelSeek = after(Math.max(player.seekDelay, stalled - now), () => update({ready: true}));
+        cancelSeek = after(Math.max(player.seekDelay, stalled - now()), () => update({ready: true}));
       },
       // Native controls have already affected the element before the event arrives.
       user(action, to) {
@@ -105,7 +82,7 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
       },
       // Seeking doesn't help while the connection is slow.
       buffer(ms) {
-        stalled = now + ms;
+        stalled = now() + ms;
         update({ready: false});
         after(ms, () => update({ready: true}));
       },
@@ -139,8 +116,8 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
   guest.link = channel('guest');
   host.link.other = guest.link;
   guest.link.other = host.link;
-  host.engine = synchronize('host', host, host.link, {now: () => now, after});
-  guest.engine = synchronize('guest', guest, guest.link, {now: () => now + skew, after});
+  host.engine = synchronize('host', host, host.link, {now: () => now(), after});
+  guest.engine = synchronize('guest', guest, guest.link, {now: () => now() + skew, after});
   return {
     host, guest, advance, messages,
     drift: () => Math.abs(host.read().position - guest.read().position),

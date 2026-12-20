@@ -1,3 +1,4 @@
+import { scheduler } from './clock.js';
 // Seeded random parties. SEEDS=20000 START=0 node --test tests/fuzz.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,27 +19,8 @@ export function generator(seed) {
 // Differences from simulation.js: ordered channel like the real one, breaks at
 // content positions reached by playing or seeking, ads that only run while playing.
 export function world({ skew = 0, origin = 0, latency = () => 40, playing = false, seekDelay = () => 100, hidden = '' } = {}) {
-  let now = 0, id = 0;
-  const queue = new Map(), violations = [], log = [];
-  const after = (ms, callback) => {
-    const key = ++id;
-    queue.set(key, {at: now + Math.max(0, ms), callback});
-    return () => queue.delete(key);
-  };
-  async function advance(ms) {
-    const end = now + ms;
-    for (let budget = 1e6; ; budget--) {
-      let key, task;
-      for (const [k, t] of queue) if (t.at <= end && (!task || t.at < task.at)) { key = k; task = t; }
-      if (!task) break;
-      if (!budget) throw new Error('Event loop did not settle');
-      now = task.at;
-      queue.delete(key);
-      task.callback();
-      await Promise.resolve(); await Promise.resolve();
-    }
-    now = end;
-  }
+  const {now, after, advance} = scheduler();
+  const violations = [], log = [];
 
   function video(name) {
     let position = 20, since = 0, listener, buffers = 0, seeking = 0, left = 0, rate = 1, slow = 0, broken = false;
@@ -46,7 +28,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       name, phase: 'content', playing, breaks: [], starts: [], blocked: false, max: Infinity, calls: 0,
       get ready() { return p.phase === 'ad' || (!buffers && !seeking); },
       read() {
-        const run = p.playing && p.ready && p.phase !== 'ad' ? rate * (now - since) / 1000 : 0;
+        const run = p.playing && p.ready && p.phase !== 'ad' ? rate * (now() - since) / 1000 : 0;
         return {contentId: 'movie', phase: p.phase, ready: p.ready, playing: p.playing, position: position + run};
       },
       onIntent(fn) { listener = fn; return () => { listener = undefined; }; },
@@ -54,7 +36,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       async play() {
         control('play');
         if (p.blocked) throw new Error('Autoplay denied');
-        p.starts.push(now);
+        p.starts.push(now());
         freeze(); p.playing = true;
       },
       seek(to) { control('seek'); move(to); },
@@ -75,32 +57,32 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
         freeze();
         if (landing !== undefined) position = landing;
         p.phase = 'ad';
-        log.push(`${now | 0} ${name} ad ${ms | 0} at ${position}${p.playing ? '' : ' left paused'}`);
+        log.push(`${now() | 0} ${name} ad ${ms | 0} at ${position}${p.playing ? '' : ' left paused'}`);
         left = ms;
       },
       user(action, to) {
         if (p.phase === 'ad' && action === 'seek') return false;
-        log.push(`${now | 0} ${name} user ${action} ${to ?? ''}`);
+        log.push(`${now() | 0} ${name} user ${action} ${to ?? ''}`);
         if (action === 'seek') move(to); else { freeze(); p.playing = action === 'play'; }
         listener?.(action === 'seek' ? {action, position: to} : {action});
         return true;
       },
-      buffer(ms) { log.push(`${now | 0} ${name} buffer ${ms | 0}`); freeze(); buffers++; after(ms, () => { freeze(); buffers--; }); },
+      buffer(ms) { log.push(`${now() | 0} ${name} buffer ${ms | 0}`); freeze(); buffers++; after(ms, () => { freeze(); buffers--; }); },
       unknown(ms) {
         if (p.phase !== 'content') return;
-        log.push(`${now | 0} ${name} unknown ${ms | 0}`);
+        log.push(`${now() | 0} ${name} unknown ${ms | 0}`);
         freeze(); p.phase = 'unknown';
         after(ms, () => { if (p.phase === 'unknown') { freeze(); p.phase = 'content'; } });
       },
       drift(seconds) {
         if (!p.playing) return; // Nothing moves a paused video without an intent.
-        log.push(`${now | 0} ${name} drift ${seconds}`); freeze(); position = Math.max(0, position + seconds); },
+        log.push(`${now() | 0} ${name} drift ${seconds}`); freeze(); position = Math.max(0, position + seconds); },
     };
-    function freeze() { position = p.read().position; since = now; }
+    function freeze() { position = p.read().position; since = now(); }
     function control(what) {
       p.calls++;
-      log.push(`${now | 0} ${name} ${what}`);
-      if (p.phase !== 'content') { violations.push(`${what} on ${name} during ${p.phase} at ${now | 0}`); throw new Error('Controlled during ad'); }
+      log.push(`${now() | 0} ${name} ${what}`);
+      if (p.phase !== 'content') { violations.push(`${what} on ${name} during ${p.phase} at ${now() | 0}`); throw new Error('Controlled during ad'); }
     }
     function crossing(to) {
       const from = p.read().position;
@@ -122,12 +104,12 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
     }
     let step = 0;
     (function poll() {
-      const passed = now - step; step = now;
+      const passed = now() - step; step = now();
       if (p.phase === 'ad') {
-        if (p.playing && (left -= passed) <= 0) { since = now; seeking = 0; p.phase = 'content'; log.push(`${now|0} ${name} ad over`); }
+        if (p.playing && (left -= passed) <= 0) { since = now(); seeking = 0; p.phase = 'content'; log.push(`${now()|0} ${name} ad over`); }
       } else if (p.phase === 'content' && p.playing && p.ready) {
         const at = p.read().position, gap = p.breaks.find(b => at >= b.at && at < b.at + 0.5);
-        if (gap) { p.breaks = p.breaks.filter(b => b !== gap); p.ad(gap.length); log.push(`${now|0} ${name} break`); }
+        if (gap) { p.breaks = p.breaks.filter(b => b !== gap); p.ad(gap.length); log.push(`${now()|0} ${name} break`); }
       }
       after(10, poll);
     })();
@@ -141,9 +123,9 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       subscribe(receive, lost) { link.receive = receive; link.lost = lost; return () => { link.receive = link.lost = undefined; }; },
       send(text) {
         const m = JSON.parse(text).message;
-        if (!['ping', 'pong', 'quality', 'snapshot'].includes(m.kind)) log.push(`${now | 0} ${from} > ${JSON.stringify(m)}`);
-        busy = Math.max(busy, now + latency());
-        after(busy - now, () => link.other.receive?.(text));
+        if (!['ping', 'pong', 'quality', 'snapshot'].includes(m.kind)) log.push(`${now() | 0} ${from} > ${JSON.stringify(m)}`);
+        busy = Math.max(busy, now() + latency());
+        after(busy - now(), () => link.other.receive?.(text));
       },
     };
     return link;
@@ -151,8 +133,8 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   const host = video('host'), guest = video('guest');
   host.link = channel('host'); guest.link = channel('guest');
   host.link.other = guest.link; guest.link.other = host.link;
-  host.start = () => { host.engine = synchronize('host', host, host.link, {now: () => now + origin, after: timers('host')}); };
-  guest.start = () => { guest.engine = synchronize('guest', guest, guest.link, {now: () => now + origin + skew, after: timers('guest')}); };
+  host.start = () => { host.engine = synchronize('host', host, host.link, {now: () => now() + origin, after: timers('host')}); };
+  guest.start = () => { guest.engine = synchronize('guest', guest, guest.link, {now: () => now() + origin + skew, after: timers('guest')}); };
   // Chrome aligns the timers of a hidden tab to whole seconds once it has been
   // silent for a while. MUTED=1 models a muted tab, which never counts as audible.
   function timers(name) {
@@ -163,11 +145,11 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       silent = p.playing ? 0 : silent + 50;
       after(50, listen);
     })();
-    return (ms, callback) => after(hidden === name && silent > grace ? Math.ceil((now + ms) / 1000) * 1000 - now : ms, callback);
+    return (ms, callback) => after(hidden === name && silent > grace ? Math.ceil((now() + ms) / 1000) * 1000 - now() : ms, callback);
   }
   const both = [host, guest];
   return {
-    host, guest, both, advance, violations, log, time: () => now,
+    host, guest, both, advance, violations, log, time: () => now(),
     drift: () => Math.abs(host.read().position - guest.read().position),
     converged(playing) {
       const [a, b] = both.map(p => p.engine.status());
