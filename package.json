@@ -3,9 +3,12 @@
   "version": "0.5.5",
   "description": "",
   "scripts": {
-    "test": "npm run typecheck && npm run test:sync && npm run build && playwright test --output .local/test-results/browser tests/*.spec.js",
+    "check": "npm run typecheck && npm run lint && npm run test:sync",
+    "test": "npm run check && npm run test:browser",
     "build": "vite build",
     "typecheck": "tsc",
+    "lint": "oxlint --deny-warnings src tests vite.config.js",
+    "test:browser": "npm run build && playwright test --output .local/test-results/browser tests/*.spec.js",
     "test:sync": "node --test tests/sync.js tests/regress.js tests/wiring.js tests/fuzz.js tests/report.js",
     "test:network": "npm run build && tests/network/lab.sh playwright test -c tests/network",
     "sim": "npm run build && playwright test --output .local/test-results/sim tests/sim.spec.js",
@@ -23,6 +26,7 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/chrome": "^0.3.10",
+    "oxlint": "^1.99.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   },

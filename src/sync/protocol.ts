@@ -41,7 +41,9 @@ function valid(m: Message, receiver: 'host' | 'guest') {
     case 'pause': return receiver === 'guest' && counter(m.rev) && nonnegative(m.position);
     case 'snapshot': return receiver === 'guest' && counter(m.rev) && time(m.at)
       && nonnegative(m.position) && typeof m.playing === 'boolean';
-    default: return false;
+    default:
+      m satisfies never;
+      return false;
   }
 }
 

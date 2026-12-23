@@ -287,6 +287,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
         if (m.rev === rev && mode === 'preparing' && desired && localReady) schedule(m.at);
         return;
       case 'snapshot': return correct(m);
+      default: m satisfies never;
     }
   }
 

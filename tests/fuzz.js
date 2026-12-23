@@ -1,14 +1,16 @@
 import { generator } from './sim/random.js';
 import { scheduler } from './clock.js';
-// Seeded random parties. SEEDS=20000 START=0 node --test tests/fuzz.js
+// Random parties generated from a seed. Usage: SEEDS=20000 START=0 node --test
+// tests/fuzz.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { synchronize } = await import(process.env.ENGINE ? pathToFileURL(resolve(process.env.ENGINE)) : '../src/sync/engine.ts');
 
-// Differences from simulation.js: ordered channel like the real one, breaks at
-// content positions reached by playing or seeking, ads that only run while playing.
+// Unlike simulation.js, this world uses an ordered channel like the real one, breaks
+// at content positions that are reached by playback or seeking, and ads that advance
+// only during playback.
 export function world({ skew = 0, origin = 0, latency = () => 40, playing = false, seekDelay = () => 100, hidden = '' } = {}) {
   const {now, after, advance} = scheduler();
   const violations = [], log = [];
@@ -44,7 +46,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
         move(to);
       },
       ad(ms, landing) {
-        if (p.phase === 'ad') { left += ms; return; } // consecutive, no gap
+        if (p.phase === 'ad') { left += ms; return; } // consecutive ads without a gap
         freeze();
         if (landing !== undefined) position = landing;
         p.phase = 'ad';
@@ -66,7 +68,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
         after(ms, () => { if (p.phase === 'unknown') { freeze(); p.phase = 'content'; } });
       },
       drift(seconds) {
-        if (!p.playing) return; // Nothing moves a paused video without an intent.
+        if (!p.playing) return; // A paused video moves only in response to an intent.
         log.push(`${now() | 0} ${name} drift ${seconds}`); freeze(); position = Math.max(0, position + seconds); },
     };
     function freeze() { position = p.read().position; since = now(); }
@@ -126,8 +128,8 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   host.link.other = guest.link; guest.link.other = host.link;
   host.start = () => { host.engine = synchronize('host', host, host.link, {now: () => now() + origin, after: timers('host')}); };
   guest.start = () => { guest.engine = synchronize('guest', guest, guest.link, {now: () => now() + origin + skew, after: timers('guest')}); };
-  // Chrome aligns the timers of a hidden tab to whole seconds once it has been
-  // silent for a while. MUTED=1 models a muted tab, which never counts as audible.
+  // Chrome aligns the timers of a hidden tab to whole seconds after the tab has been
+  // silent for some time. MUTED=1 models a muted tab, which never counts as audible.
   function timers(name) {
     const grace = process.env.MUTED ? 0 : 5000;
     let silent = 0;
@@ -155,7 +157,8 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   };
 }
 
-// Let ads finish (pressing play on any left paused), then let things settle.
+// Let all ads finish, pressing play on any that are paused, then wait for both
+// players to settle.
 async function settle(w, quiet = 25000) {
   for (const p of w.both) p.breaks = [];
   let calm = 0;
@@ -198,7 +201,7 @@ async function chaos(seed) {
   } catch (e) { e.log = w.log; throw e; }
 }
 
-// One deliberate intent around an ad must have exactly its effect.
+// A single intent near an ad must have exactly its intended effect.
 async function deliberate(seed) {
   const r = generator(seed);
   const pick = list => list[Math.floor(r(list.length))];
@@ -222,7 +225,7 @@ async function deliberate(seed) {
   if (action !== 'seek') playing = action === 'play';
   const at = w.time();
   await settle(w, Number(process.env.QUIET ?? 25000));
-  // Pressing pause freezes an ad; settle() then had to press play.
+  // Pressing pause also pauses the ad, so settle() had to press play.
   if (action === 'pause' && w.log.filter(l => l.includes('user play')).some(l => parseInt(l) >= (at | 0))) playing = true;
   try {
     assert.deepEqual(w.violations, []);
@@ -233,7 +236,7 @@ async function deliberate(seed) {
   } catch (e) { e.log = w.log; throw e; }
 }
 
-// A command landing while the player state is briefly unreadable.
+// Issues a command while the player state is briefly unknown.
 async function brief(seed) {
   const r = generator(seed), ms = 20 + r(200), pick = list => list[Math.floor(r(list.length))];
   const w = world({skew: (r() - 0.5) * 4e6, playing: true, latency: () => ms});
@@ -253,14 +256,15 @@ async function brief(seed) {
   } catch (e) { e.log = w.log; throw e; }
 }
 
-// Any well-formed or damaged input: never touch an ad, never stay half alive.
+// For any valid or damaged input, the engine must never control an ad and must
+// either keep working or stop completely.
 async function hostile(seed) {
   const r = generator(seed), pick = list => list[Math.floor(r(list.length))];
   const w = world({skew: (r() - 0.5) * 4e6, playing: r() < 0.5});
   const victim = pick(w.both);
   for (const p of w.both) p.max = 5000;
   victim.start();
-  victim.link.other.receive = undefined; // The attacker listens elsewhere.
+  victim.link.other.receive = undefined; // The simulated attacker does not process replies.
   if (r() < 0.5) victim.breaks.push({at: 10 + r(100), length: r(20000)});
   const n = () => pick([0, 1, 2, 3, 5, -1, 20, 100, 4999, 1e7, 1e300, -9e15, 9e15, w.time(), w.time() + r(1000), null, 'x', 1.5]);
   const b = () => pick([true, true, false, false, 1, null]);
@@ -274,20 +278,19 @@ async function hostile(seed) {
       {kind: 'start', rev, at: t}, {kind: 'pause', rev, position: n()},
       {kind: 'snapshot', rev, position: n(), at: t, playing: b()}, {kind: 'ad', on: b(), position: n()}, {kind: pick(['bogus', '__proto__'])}, null, []]);
     let text = JSON.stringify({version: 1, session: 'fuzz', content: 'movie', ack: pick([0, 0, 0, 99]), message});
-    // Mostly skip what merely stops the engine.
+    // Skip most inputs whose only effect is to stop the engine.
     const { decode } = await import('../src/sync/protocol.ts');
     try { decode(text, 'fuzz', 'movie', victim.name); } catch { if (r() < 0.995) continue; if (r() < 0.5) text = pick(['', '[', 'null', '[]', '"x"', '{"version":1}', text.slice(0, r(text.length))]); }
     victim.link.receive?.(text);
     await w.advance(r(pick([1, 100, 800])));
   }
   victim.breaks = [];
-  const silent = w.time();
   if (victim.phase === 'ad' && !victim.playing) victim.user('play');
-  await w.advance(700000); // Beyond adTimeout.
+  await w.advance(700000); // longer than adTimeout
   try {
     assert.deepEqual(w.violations, []);
     const { mode } = victim.engine.status(), state = victim.read();
-    assert.ok(['stopped', 'playing', 'paused'].includes(mode), `${mode} forever`);
+    assert.ok(['stopped', 'playing', 'paused'].includes(mode), `the engine remained in ${mode}`);
     if (mode !== 'stopped') assert.equal(state.playing, mode === 'playing');
   } catch (e) { e.log = w.log; throw e; }
 }
