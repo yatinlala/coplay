@@ -115,13 +115,17 @@ test('an exact seek to just before an unplayed break is not mistaken for its ad'
   assert.ok(late.enter(195, true));
 });
 
-test('a seek that stops up to 0.1 s from the start of an unplayed break is its ad', () => {
+test('a seek that stops near the start of an unplayed break is its ad', () => {
   const create = at => new Timeline({id: 1, duration: 600, breaks: [{at, ads: [30.03]}]});
   assert.equal(create(194.95).land(195, 194.96), 'break');
   assert.equal(create(194.95).land(200, 194.91), 'break');
-  const timeline = create(194.95);
-  assert.equal(timeline.land(200, 195.03), undefined);
-  assert.ok(timeline.enter(195.03, false, true));
+  // Observed live: a seek from a later position to 0.33 s before or 0.67 s after the start.
+  assert.equal(create(499.332).land(499, 499.832), 'break');
+  assert.equal(create(499.332).land(500, 500.011), 'break');
+  assert.equal(create(499.332).land(510, 510), 'content');
+  assert.ok(create(194.95).enter(195.03, false, true));
+  assert.ok(!create(194.95).enter(195.5, false, true));
+  assert.ok(create(194.95).enter(195.5, false, true, true));
 });
 
 test('a seek to just before a played break lands at its end', () => {

@@ -100,8 +100,6 @@ server, remote code or media sharing. Test each behavior before marking it as co
   ads, positions stay wrong until the next seek. If the video is paused within about 0.05 s
   of the start of an unplayed break, the adapter can report an ad until someone presses play (random
   session 12866).
-- To verify on live Peacock: a seek back to the start of an unplayed break does not play its ads. The
-  simulator assumes this.
 - [x] Run a party between two windows on live Peacock, across two ad breaks and with competing seeks.
       The median difference between the positions was 11 ms. Both windows ran on one computer.
 - [ ] Complete tests for navigation, teardown, malformed input and long sessions. Run CI from a clean

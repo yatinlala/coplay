@@ -70,6 +70,10 @@ episodes of a series and one movie:
   one break, the next one played at 768.89 instead of 738.863 s of content.
 - The scrubber is removed within 40 ms of the start of an ad.
 - The countdown appears up to 0.9 s before the raw start of the break.
+- Resuming or seeking past a break leaves it unplayed. A seek back from a later position to 0.33 s
+  before or 0.14 to 0.67 s after its start plays its ads. The countdown appears 0.35 to 0.6 s after
+  the video lands, and the scrubber remains visible until then. A seek to 1.67 s or more after the
+  start does not play them. If the video is paused, the ad starts only when the user presses play.
 - A seek to a position less than about 0.92 s before a played break lands at the end of the
   break. A direct change of `currentTime` lands 0.5 s later still.
 - A direct change of `currentTime` to a position that is not loaded never completes. A

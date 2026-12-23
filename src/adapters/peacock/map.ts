@@ -6,6 +6,10 @@ export interface AdMap { id: number; duration: number; breaks: {at: number; ads?
 // of the break. Measured in steps of 0.05 s.
 const guard = 0.92;
 
+// A seek from a later position to less than this many seconds after the start of an unplayed
+// break also plays its ads. Observed live at 0.14 and 0.67 s, but not at 1.67 s.
+const replay = 1;
+
 const sum = (ads: number[]) => ads.reduce((total, ad) => total + ad, 0);
 
 // Returns the possible lengths of a break if any of its listed ads can be omitted. The
@@ -81,13 +85,14 @@ export class Timeline {
 
   // Marks the break at `raw` as played. A countdown can appear before the break starts,
   // and hidden tabs are checked rarely, so a countdown permits a wider range. Without
-  // one, only a paused video can be up to 0.06 s early. Returns whether a break matched.
-  enter(raw: number, countdown: boolean, paused = false) {
+  // one, only a paused video can be up to 0.06 s early. `sought` is set if the user started
+  // a seek to an unknown position. Returns whether a break matched.
+  enter(raw: number, countdown: boolean, paused = false, sought = false) {
     if (!countdown && raw === this.landed) return false;
     let offset = 0, best: Break | undefined, distance = Infinity;
     for (const b of this.breaks) {
       const past = raw - b.at - offset;
-      const matches = countdown ? past > -1.5 && past < (b.length ?? 0) : past >= (paused ? -0.06 : 0) && past < 0.1;
+      const matches = countdown ? past > -1.5 && past < (b.length ?? 0) : past >= (paused ? -0.06 : 0) && past < (sought && !b.earlier ? replay : 0.1);
       if (matches && (b.earlier || b.length) && Math.abs(past) < distance) {
         best = b;
         distance = Math.abs(past);
@@ -98,8 +103,8 @@ export class Timeline {
     return !!best;
   }
 
-  // Marks the break at `raw` as not played, unless a countdown confirmed it. Peacock does
-  // not play a break if a seek reaches its start from a later position.
+  // Marks the break at `raw` as not played, unless a countdown confirmed it. The limit in
+  // `replay` is approximate, so a seek can land near the start of a break that does not play.
   cancel(raw: number) {
     let offset = 0;
     for (const b of this.breaks) {
@@ -149,12 +154,15 @@ export class Timeline {
     const played = this.breaks.filter(b => b.earlier);
     const open = played.filter(b => !b.confirmed).slice(-2);
     const lands = () => {
-      // A target exactly at the start of an unplayed break is its ad.
-      if (this.breaks.some(b => !b.earlier && b.length !== 0 && Math.abs(b.at - second) < 0.02)) return false;
+      // A target just after the start of an unplayed break is its ad.
+      if (this.breaks.some(b => !b.earlier && b.length !== 0 && second > b.at - 0.02 && second < b.at + replay)) return false;
       const snapped = this.breaks.find(b => b.earlier && second < b.at && second > b.at - guard)?.at ?? second;
       return Math.abs(snapped + this.offset(snapped) - raw) < 0.01;
     };
-    const stop = () => this.breaks.find(b => !b.earlier && b.length !== 0 && b.at <= second && Math.abs(b.at + this.offset(b.at) - raw) < 0.06);
+    const stop = () => this.breaks.find(b => {
+      const past = raw - b.at - this.offset(b.at);
+      return !b.earlier && b.length !== 0 && b.at < second + guard && past > -0.06 && past < replay + 0.05;
+    });
     this.landed = raw;
     if (this.fit(open, lands)) return 'content';
     let stopped: Break | undefined;
@@ -230,7 +238,7 @@ export class Timeline {
   // side. An unplayed break is crossed by the scrubber so that Peacock plays it.
   scrubber(position: number) {
     const aim = this.reachable(position), second = Math.floor(aim);
-    const between = this.breaks.some(b => b.at <= aim && b.at > second + (b.earlier ? guard - 0.05 : -0.1));
+    const between = this.breaks.some(b => b.at <= aim && b.at > second + (b.earlier ? guard - 0.05 : 0));
     return between ? second + 1 : second;
   }
 }

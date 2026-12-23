@@ -204,7 +204,7 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       if (goal) goal.second = undefined;
       if (ad) ad.second = undefined;
     }
-    const stopped = landing === 'break' || (!landing && timeline.enter(raw, false, true) && timeline.locate(raw).ad);
+    const stopped = landing === 'break' || (!landing && timeline.enter(raw, false, true, !goal && Math.abs(raw - from) > 1.5) && timeline.locate(raw).ad);
     if (chosen !== undefined) {
       picked = ad = undefined;
       normalSpeed();

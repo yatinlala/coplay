@@ -39,7 +39,7 @@ export function installSim(clock, skew = 0) {
     if (open) clock.clear(background);
     open = undefined;
     const o = {at: 100, playing: false, breaks: [], max: 600, lag: 0, zero: 400, wrong: 17, seekMs: 150, landDelay: 60,
-      skipDelay: 10, tick: true, countdownLead: 0, flicker: 0, late: 0, ...options};
+      skipDelay: 10, tick: true, countdownLead: 0, flicker: 0, late: 0, replay: 1, ...options};
     document.body.innerHTML = '<div id="bar"></div><div id="cd"></div>';
     const v = document.createElement('video');
     v.id = 'core-video-shaka';
@@ -132,6 +132,16 @@ export function installSim(clock, skew = 0) {
       const from = content(t);
       // Observed live: a seek across several breaks plays only the last one.
       const crossed = breaks.filter(b => !b.watched && b.at <= c && b.at >= from - .01), b = o.inserted ? crossed.at(-1) : crossed[0];
+      // Observed live: a seek from a later position to just after the start of an unplayed
+      // break also plays its ads. The countdown appears about 0.35 s after the seek.
+      const near = !b && o.inserted && breaks.find(b => !b.watched && !b.inserted && from > c && c >= b.at && c < b.at + o.replay);
+      if (near) {
+        insert(near); landing = c; ad = {b: near, n: 0, since: performance.now()}; s.value = c; const mine = ad;
+        move(near.raw + Math.max(.5, c - near.at));
+        const show = () => { if (ad === mine) { if (seeking || paused) setTimeout(show, 50); else setTimeout(() => { if (ad === mine) enter(near); }, 350); } };
+        show();
+        return;
+      }
       if (b && o.inserted) insert(b);
       if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: performance.now()}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }

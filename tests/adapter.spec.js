@@ -694,24 +694,33 @@ for (let shard = 0; shard < 3; shard++) test(`wild sequences ${shard}`, async ({
   expect(failures.length).toBe(0);
 });
 
-test('a seek back to the start of a break that has not played is not mistaken for its ad', async ({page, mapped}) => {
+test('a seek back to just after the start of an unplayed break is correct whether or not its ad plays', async ({page, mapped}) => {
   test.skip(!mapped, 'Without an ad map, the start of a break cannot be distinguished from its ad.');
-  // Resuming or seeking past a break leaves it unplayed. Peacock does not play it if a
-  // seek arrives from a later position.
-  for (const [how, to] of [['cue', 150.02], ['cue', 150.09], ['cue', 150], ['pick', 150]]) for (const from of [155, 230]) {
-    const r = await page.evaluate(async ([how, to, from]) => {
-      const b = await begin({at: from, playing: true, breaks: [{at: 150, length: 60.06}]});
-      if (how === 'pick') b.sim.user.pick(to); else { b.player.cue(to, true); await b.content(9000); void b.player.play(); }
-      const took = await b.content(9000);
-      await b.run(3000);
-      return b.end({took, off: b.player.read().position - b.sim.content()});
-    }, [how, to, from]);
-    await test.step(`${how} ${to} from ${from}`, () => {
-      expect.soft(r.took, `${how} ${to} from ${from}`).not.toBe('TIMEOUT');
-      expect.soft(Math.abs(r.off), `${how} ${to} from ${from}: ${r.off}`).toBeLessThan(.1);
-      expect.soft(r.state.phase).toBe('content');
-      expect.soft(r.violations).toEqual([]);
-    });
+  // Observed live: resuming past a break leaves it unplayed. A seek from a later position to
+  // 0.14 or 0.67 s after its start plays the ad, whereas a seek to 1.67 s after it does not.
+  for (const replay of [0, 1]) for (const [how, to] of [['cue', 150], ['cue', 150.09], ['cue', 150.4], ['cue', 150.8], ['cue', 151.3], ['pick', 150], ['pick', 151], ['jump', 150.5]]) for (const playing of [true, false]) for (const from of [155, 230]) {
+    if (!replay && !playing) continue; // A paused ad cannot be distinguished from content.
+    if (how === 'jump' && from > 160) continue;
+    const r = await page.evaluate(async ([replay, how, to, playing, from]) => {
+      const b = await begin({at: how === 'jump' ? to + 10 : from, playing, replay, breaks: [{at: 150, length: 60.06}]});
+      if (how === 'pick') b.sim.user.pick(to); else if (how === 'jump') b.sim.user.jump(-10); else b.player.cue(to, playing);
+      let took = 0;
+      for (; took < 90000; took += 250) {
+        await b.run(250);
+        const {phase, ready} = b.player.read();
+        // The user must resume a paused ad.
+        if (b.sim.inAd() && b.sim.paused && took > 3000) b.sim.user.play();
+        if (phase === 'content' && ready && !b.sim.inAd() && took > 4000) break;
+      }
+      const off = b.player.read().position - b.sim.content();
+      return b.end({took, off});
+    }, [replay, how, to, playing, from]);
+    const when = `${how} ${to} from ${from}, ${playing ? 'playing' : 'paused'}, replay ${replay}`;
+    expect.soft(r.error, when).toBeUndefined();
+    expect.soft(r.took, when).toBeLessThan(90000);
+    expect.soft(Math.abs(r.off), `${when}: ${r.off}`).toBeLessThan(.13);
+    expect.soft(r.violations, when).toEqual([]);
+    expect.soft(r.bad, when).toEqual([]);
   }
 });
 
