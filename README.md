@@ -92,13 +92,39 @@ includes no public TURN credentials. **Local test only** disables both TURN and 
 `npm run check` runs the typecheck, the linter and the sync tests. `npm test` also
 runs the browser tests. GitHub Actions runs both sets on every push.
 
-The browser tests need Chromium:
+`npm run test:sync` requires only Node 24. It tests the sync engine with simulated
+time, networks and players, including random sessions (`SEEDS=5000 node --test
+tests/fuzz.js`), and the conversion between raw and content time (`tests/map.js`).
+`tests/wiring.js` runs two independent sessions over simulated
+WebRTC.
+
+The browser tests require Chromium:
 
 - `npm run sim` runs the built content script twice against two simulated Peacock
   players on one virtual clock. See [the correctness contract](docs/correctness.md).
-  `SIM_SEED=42 SIM_COUNT=1 npm run sim` replays one generated history alongside
-  fixed intent tests. Failures print a reduced history for the same property.
-  Set `CHROMIUM=/usr/bin/chromium` if using system Chromium.
+  `SIM_SEED=42 SIM_COUNT=1 npm run sim` replays one generated history in addition
+  to the fixed intent tests. A failure prints a reduced history that violates the
+  same property. Set `CHROMIUM=/usr/bin/chromium` to use the system Chromium.
+- `CYCLES=100 npm run soak` repeatedly pairs, resyncs and disconnects the same two
+  Chromium tabs with synthetic media. It writes the heap, document, node and
+  listener counts after garbage collection to
+  `.local/test-results/soak/*/resources.jsonl`. This test detects growth, but not
+  every kind of leak. It requires no Peacock login.
+- `tests/adapter.spec.js` runs the Peacock adapter against `tests/peacock-sim.js`, a
+  scripted player that reproduces behavior recorded on live Peacock. It runs once with
+  Peacock's ad map (`--project=mapped`) and once without it. `FUZZ=12000`
+  increases the number of random sessions and `FROM=4000` skips the first ones. `SEED=n SHOW=1` replays one session and
+  prints its trace. See [the player observations](docs/peacock.md). Reproduce newly
+  observed Peacock behavior in the simulator before you fix it.
+- `tests/party.spec.js` and `tests/pair.spec.js` run two packaged extensions with
+  real WebRTC on a simulated Peacock page with ads.
+- `tests/hidden.spec.js` hides the tab on one side without Playwright's visibility
+  overrides. `HIDDEN=14` covers the stricter throttling that Chrome applies after
+  five minutes.
+- `npm run test:network` places each browser in its own home network behind a NAT
+  router. It covers delay, packet loss, interrupted links, Wi-Fi loss, blocked direct
+  paths and the TURN backup. It requires Linux, `ip`, `nft`, `tc` and `coturn`, but
+  not root. `tests/network/lab.sh` can run any command in this environment.
 
 ## How synchronization works
 

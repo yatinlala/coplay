@@ -41,12 +41,17 @@ const bufferedBreak = {latency: 67, skew: 37570, players: [{at: 20, seekMs: 85},
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 8715, action: 'outage', ms: 5274},
         {at: 10500, side: 'guest', action: 'buffer', ms: 1268}]};
 
-test('two packaged sessions: deterministic replay, safety and recovery', async ({page}) => {
+// With an ad map, the players insert breaks into raw time as they play.
+const mapped = input => ({...input, players: input.players.map(p => ({...p, inserted: true}))});
+
+for (const [name, mode] of [['measured', input => input], ['ad map', mapped]])
+test(`two packaged sessions (${name}): deterministic replay, safety and recovery`, async ({page}) => {
   const first = Number(process.env.SIM_SEED ?? 0), count = Number(process.env.SIM_COUNT ?? 8);
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count) || count < 1) throw Error('Invalid seed or count');
   test.setTimeout(60000 + count * 5000);
-  const execute = await harness(page);
-  // Independent intent oracles: equal but wrong positions/modes must fail too.
+  const run = await harness(page), execute = input => run(mode(input));
+  // Check intents independently, so that equal but incorrect positions or modes also
+  // fail.
   const base = {latency: 45, skew: 31000, players: [{at: 20}, {at: 20}]};
   const outage = {at: 8000, action: 'outage', ms: 12000};
   for (const side of ['host', 'guest']) {
@@ -91,8 +96,16 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
   }
 });
 
-// Rebuild in memory, never overwrite the extension under test. A timeout or
-// an unrelated exception does not count as killing the mutant.
+test('an ad map that contradicts the player is replaced by measurements', async ({page}) => {
+  const execute = await harness(page);
+  // None of the listed ads has the length of the break.
+  const result = await execute(mapped({latency: 45, skew: 31000, players: [{at: 20}, {at: 20, breaks: [{at: 28, length: 30, listed: [47]}]}],
+    events: [{at: 5000, side: 'host', action: 'play'}]}));
+  expect(result.failure, JSON.stringify(result)).toBeUndefined();
+});
+
+// Build each mutant in memory and never overwrite the extension under test. A
+// timeout or an unrelated exception does not count as detecting the mutant.
 test('the checker rejects wrong consensus, ad controls and timer leaks', async ({page}) => {
   const execute = await harness(page);
   const race = {players: [{at: 20}, {at: 20}], latency: 60, skew: 500, ordered: true, events: [

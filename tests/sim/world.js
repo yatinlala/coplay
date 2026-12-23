@@ -36,7 +36,7 @@ export async function run(input) {
       if (state.phase !== expected) throw Error(state.error || state.phase);
       return state.code;
     }
-    sides.push({name, frame, sim, send, code});
+    sides.push({name, frame, sim, send, code, inserted: options.inserted});
   }
   const fail = failure => ({failure, time: time(), intents, history: history.slice(-8), calls: sides.map(s => s.sim.log.slice(-6))});
   try {
@@ -54,7 +54,7 @@ export async function run(input) {
         case 'replace': {
           retired.push({sim, calls: sim.log.length});
           sim.dispose();
-          side.sim = frame.contentWindow.createSim({at: sim.content(), playing: true});
+          side.sim = frame.contentWindow.createSim({at: sim.content(), playing: true, inserted: side.inserted});
           break;
         }
         case 'buffer': sim.buffer(e.ms); break;

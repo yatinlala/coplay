@@ -75,19 +75,25 @@ server, remote code or media sharing. Test each behavior before marking it as co
       content afterwards. Never control ads.
 - [x] Pause the other player, retain the play or pause state and the position, and resume together.
       Controls used during an ad apply after it.
-- [x] Live: shared, one-sided and unequal breaks, natural and by seeking, opening
-      ads, ad paused by the viewer.
-- Known limits: for up to a second after a seek, a target exactly one earlier
-  ad's length past a break looks like content. Landing within a second after a
-  watched break can replay its ad silently. Calibrating just before an unwatched
-  break can start it early.
+- [x] Test live: shared, one-sided and unequal breaks, reached by playback and by seeking, initial
+      ads, and an ad paused by the viewer.
+- [x] Calculate positions and detect ads from Peacock's ad map. See
+      [the observations](peacock.md#ad-map).
+- Known limitation with an ad map: about 1 in 1,600 random adapter sessions reports a wrong position.
+  Peacock must omit a listed ad, the user must scrub away before the countdown appears, and must then
+  use the ±10 s buttons. The next scrubber seek corrects the position. On live Peacock, the scrubber
+  disappeared within 40 ms, so this sequence may be impossible.
+- Known limitations without an ad map: for up to a second after a seek, a target that is past a break
+  by exactly the length of an earlier ad cannot be distinguished from content. A seek that lands
+  within a second after a watched break can replay its ad without a countdown. Calibration immediately
+  before an unwatched break can start the break early.
 
 ## 6. Hardening and release
 
-- [x] Status over the video, redacted report, version check, reconnecting.
-- About 1 in 4,400 random adapter sessions still fails: a button pressed within
-  milliseconds of our own seek, or a landing within a second or so of a break.
-- [ ] Navigation/teardown, malformed input,
-      long sessions, CI from clean install, packaging and troubleshooting.
-- [ ] Later: QR pairing, surviving a page reload (would need the connection to live
-      in an offscreen document), second service.
+- [x] Display the status over the video, provide redacted reports, check versions and reconnect.
+- Known defect without an ad map: about 1 in 4,400 random adapter sessions fails, because a button is pressed within
+  milliseconds of a commanded seek or a seek lands within about a second of a break.
+- [ ] Complete tests for navigation, teardown, malformed input and long sessions. Run CI from a clean
+      installation. Complete packaging and the troubleshooting guide.
+- [ ] Later: pairing with QR codes, support for page reloads, which would require an offscreen document
+      to own the connection, and a second service.

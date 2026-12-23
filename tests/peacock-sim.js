@@ -13,10 +13,12 @@ export function installSim(clock, skew = 0) {
   window.setInterval = (f, ms) => clock.timer(f, ms, ms);
   window.clearTimeout = window.clearInterval = clock.cancel;
   window.advance = clock.advance;
-  let open;
+  let open, background, maps = 0, publish;
+  document.addEventListener('coplay-maps-request', () => publish?.());
   window.createSim = options => {
     open?.player?.close();
-    if (open) clock.clear();
+    background ??= clock.tasks(); // The adapter follows the page across players.
+    if (open) clock.clear(background);
     open = undefined;
     const o = {at: 100, playing: false, breaks: [], max: 600, lag: 0, zero: 400, wrong: 17, seekMs: 150, landDelay: 60,
       skipDelay: 10, tick: true, countdownLead: 0, flicker: 0, late: 0, ...options};
@@ -25,22 +27,59 @@ export function installSim(clock, skew = 0) {
     v.id = 'core-video-shaka';
     document.body.prepend(v);
     const log = [], violations = [];
-    let start = 0;
-    const breaks = o.breaks.map(b => { const r = {watched: false, ads: 1, length: 60.06, ...b}; r.raw = b.at + start; start += r.length; return r; });
-    // Landing in the first second of a watched break falls inside it.
-    const raw = c => c + breaks.filter(b => c >= b.at + 1).reduce((s, b) => s + b.length, 0);
-    const content = r => { let off = 0; for (const b of breaks) { if (r >= b.raw + b.length) off += b.length; else if (r >= b.raw) return b.at; } return r - off; };
-    const duration = raw(o.max - .461);
-    let t = raw(o.at), paused = !o.playing, seeking = null, ended = false, ad = null, landing, wrong = o.startWrong ?? 0, gone = false;
+    // Observed live: with an ad map (`inserted`), a break is added to raw time when it
+    // plays. Without one, every break is in raw time from the start.
+    const breaks = o.breaks.map(b => ({watched: false, ads: 1, length: 60.06, ...b, base: b.at}));
+    for (const b of breaks) {
+      b.listed ??= [...b.omitted ?? [], b.length];
+      b.inserted = !o.inserted || b.watched;
+      const before = () => breaks.filter(x => x.base < b.base && x.inserted);
+      // Observed live: Peacock calculates the start of a break from the listed ads, so an
+      // omitted ad delays the later breaks.
+      const delayed = () => b.base + (o.inserted ? before().reduce((s, x) => s + x.listed.reduce((a, c) => a + c, 0) - x.length, 0) : 0);
+      Object.defineProperty(b, 'at', {get: () => b.fixed ?? delayed()});
+      Object.defineProperty(b, 'raw', {get: () => b.at + before().reduce((s, x) => s + x.length, 0)});
+    }
+    const insert = b => { b.fixed ??= b.at; b.inserted = b.watched = true; };
+    // With an ad map, a seek to just before a watched break lands at its end instead.
+    const raw = c => o.inserted ? (c = breaks.find(b => b.inserted && c < b.at && c > b.at - .92)?.at ?? c) + breaks.filter(b => b.inserted && c >= b.at).reduce((s, b) => s + b.length, 0)
+      : c + breaks.filter(b => c >= b.at + 1).reduce((s, b) => s + b.length, 0);
+    const content = r => { let off = 0; for (const b of breaks) { if (!b.inserted) continue; if (r >= b.raw + b.length) off += b.length; else if (r >= b.raw) return b.at; } return r - off; };
+    const full = o.max - .461, end = () => raw(full);
+    let t = raw(o.at), low = Math.max(0, t - 5), high = t + 28;
+    // Observed live: the duration initially includes only the content and the first ad
+    // before it. It grows as the video loads.
+    const opening = breaks.find(b => b.at === 0);
+    const duration = () => o.inserted ? Math.max(full + (opening ? opening.listed[0] : 0), Math.min(high, end())) : end();
+    if (o.inserted) {
+      const id = ++maps, lengths = performance.now() + (o.lengthsAfter ?? 0);
+      publish = () => document.dispatchEvent(new CustomEvent('coplay-maps', {detail: JSON.stringify([{id, duration: full,
+        // Observed live: Peacock can omit a listed ad.
+        breaks: breaks.map(({base, listed}) => ({at: base, ...(performance.now() >= lengths && {ads: listed})}))}])}));
+      publish();
+      if (o.lengthsAfter) setTimeout(publish, o.lengthsAfter);
+    } else publish = undefined;
+    let paused = !o.playing, seeking = null, ended = false, ad = null, landing, wrong = o.startWrong ?? 0, gone = false;
     let seq = 0, acting = 'adapter', readyState = 4;
     const fire = type => setTimeout(() => v.dispatchEvent(new Event(type)), 1);
     const inAd = () => !!ad || !!document.querySelector('[data-testid=countdown]');
     function guard(what) { log.push({now: performance.now(), who: acting, what}); if (acting === 'adapter' && inAd() && !(ad?.hidden && what.startsWith('slider'))) violations.push(what + ' during ad'); }
-    function move(to) {
-      t = Math.min(Math.max(0, to), duration); ended = false;
+    function move(to, direct) {
+      if (o.inserted) {
+        const b = !ad && breaks.find(b => b.inserted && to > b.raw - .92 && to < b.raw + b.length - .001);
+        if (b) to = b.raw + b.length + (direct ? .5 : 0);
+        // Observed live: a seek beyond the current duration lands a few seconds early.
+        if (!direct && to > duration() + .001 && to < end()) to = Math.max(to - 4.6, ...breaks.filter(b => b.inserted && b.raw < to).map(b => b.raw + b.length));
+      }
+      t = Math.min(Math.max(0, to), direct ? duration() : end()); ended = false;
       const me = ++seq; seeking = me;
       fire('seeking');
-      // Seen live: Peacock never loads a small piece missing just before its buffer.
+      if (o.inserted && (t < low || t > high)) {
+        if (direct) return; // Observed live: a direct seek outside the buffer never completes.
+        low = Math.max(0, t - .5, ...breaks.filter(b => b.inserted && b.raw + b.length <= t).map(b => b.raw + b.length)); high = t + 28;
+      }
+      // Observed live: Peacock never loads a short missing segment immediately
+      // before its buffer.
       if (o.hole && to < o.hole) { if (to > o.hole - 1) return; o.hole = undefined; }
       setTimeout(() => { if (seeking === me) { seeking = null; fire('seeked'); } }, o.seekMs);
     }
@@ -49,8 +88,8 @@ export function installSim(clock, skew = 0) {
     def('playbackRate', () => rate, x => { if (x !== 1) guard('rate ' + x); rate = x; });
     def('currentTime', () => t, x => { guard('raw ' + x.toFixed(3)); move(x, true); });
     def('paused', () => paused); def('seeking', () => seeking !== null); def('ended', () => ended);
-    def('buffered', () => ({length: 1, start: () => o.hole ?? 0, end: () => t + 30}));
-    def('readyState', () => seeking ? 1 : readyState); def('duration', () => duration);
+    def('buffered', () => ({length: 1, start: () => o.hole ?? (o.inserted ? low : 0), end: () => o.inserted ? high : t + 30}));
+    def('readyState', () => seeking ? 1 : readyState); def('duration', duration);
     v.play = async () => { guard('play'); if (paused) { paused = false; fire('play'); if (ad?.hidden) setTimeout(() => enter(ad.b), 60); } };
     v.pause = () => { guard('pause'); if (!paused) { paused = true; fire('pause'); } };
     let s, dragging = false, chosen;
@@ -71,6 +110,7 @@ export function installSim(clock, skew = 0) {
       if (ad) { ad = null; landing = undefined; } // Not recorded: assume that a seek before the countdown cancels the ad.
       const from = content(t);
       const b = breaks.find(b => !b.watched && b.at <= c && b.at >= from - .01);
+      if (b && o.inserted) insert(b);
       if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: performance.now()}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }
       // Observed live: a seek while paused can stop at an ad without any visible
@@ -84,10 +124,14 @@ export function installSim(clock, skew = 0) {
         move(raw(c));
       }
     }
+    // Observed live: the countdown shows the seconds until the end of the whole break. It
+    // continues while the ad is stalled.
+    const remaining = b => o.inserted ? Math.max(0, Math.ceil(b.length - (ad?.shown ?? 0))) : 'Ad';
     function enter(b) {
+      if (o.inserted) insert(b);
       ad = {b, n: 0, since: performance.now()};
       s.remove();
-      document.querySelector('#cd').innerHTML = '<div data-testid="countdown">Ad</div>';
+      document.querySelector('#cd').innerHTML = `<div data-testid="countdown">${remaining(b)}</div>`;
     }
     function leave() {
       const b = ad.b; b.watched = true; ad = null;
@@ -103,10 +147,14 @@ export function installSim(clock, skew = 0) {
     let ahead = 0, prev = t, wrongSince = 0;
     slider(shown());
     const playback = setInterval(() => {
+      if (ad && !paused && !seeking) ad.shown = (ad.shown ?? 0) + .01;
       if (readyState < 3) return;
+      if (seeking === null) high = Math.max(high, t + 28);
       const step = .01 * v.playbackRate;
-      if (!paused && !seeking && !ended) { t += step; if (t >= duration) { t = duration; ended = true; paused = true; fire('pause'); fire('ended'); } }
+      if (!paused && !seeking && !ended) { t += step; high = Math.max(high, t + 28); if (t >= end()) { t = end(); ended = true; paused = true; fire('pause'); fire('ended'); } }
       if (ad) {
+        const text = document.querySelector('#cd [data-testid=countdown]');
+        if (text && t >= ad.b.raw) text.textContent = remaining(ad.b);
         const n = ad.b.length / ad.b.ads;
         const k = Math.floor((t - ad.b.raw) / n);
         // Observed live: the countdown disappeared 30 s or more before the ad ended.
@@ -115,7 +163,7 @@ export function installSim(clock, skew = 0) {
         else if (k > ad.n) { // The next ad of the same break starts, and the countdown disappears briefly.
           ad.n = k; document.querySelector('#cd').innerHTML = '';
           if (o.flickerSlider) slider(0);
-          setTimeout(() => { if (o.flickerSlider) s.remove(); if (ad) document.querySelector('#cd').innerHTML = '<div data-testid="countdown">Ad</div>'; }, o.flicker || 100);
+          setTimeout(() => { if (o.flickerSlider) s.remove(); if (ad) document.querySelector('#cd').innerHTML = `<div data-testid="countdown">${remaining(ad.b)}</div>`; }, o.flicker || 100);
         }
       } else if (!seeking && !paused) {
         const b = breaks.find(b => prev < b.raw && t >= b.raw && t < b.raw + .5);
@@ -134,7 +182,7 @@ export function installSim(clock, skew = 0) {
     const as = (who, f) => { const old = acting; acting = who; try { return f(); } finally { acting = old; } };
     const trusted = type => Object.assign(new Event(type, {bubbles: true}), {fake: true});
     return {
-      v, log, violations, breaks, raw, content: () => content(t), time: () => t,
+      inserted: o.inserted, v, log, violations, breaks, raw, content: () => content(t), time: () => t,
       silent: () => !ad && breaks.some(b => t > b.raw + .05 && t < b.raw + b.length - .05),
       buffer(ms) {
         readyState = 2;
@@ -142,6 +190,19 @@ export function installSim(clock, skew = 0) {
         setTimeout(() => { readyState = 4; fire('canplay'); }, ms);
       },
       dispose() { clearInterval(playback); clearInterval(display); v.remove(); },
+      // Plays the watched breaks before the adapter attaches.
+      async history() {
+        const watched = breaks.filter(b => b.watched), was = paused;
+        for (const b of watched) { b.inserted = false; b.fixed = undefined; }
+        paused = true;
+        for (const b of watched) {
+          enter(b); t = b.raw + .01;
+          await clock.advance(100);
+        }
+        ad = null; paused = was; prev = t = raw(o.at); low = Math.max(0, t - 5); high = t + 28;
+        document.querySelector('#cd').innerHTML = '';
+        slider(shown());
+      },
       hole: content => { o.hole = raw(content); },
       inAd, hidden: () => !!ad?.hidden, get paused() { return paused; }, seeking: () => seeking !== null, slider: () => s,
       // The player skips over a stall automatically while the scrubber value is
@@ -162,7 +223,8 @@ export function installSim(clock, skew = 0) {
   };
 
   window.begin = async options => {
-    const sim = createSim(options);
+    const sim = createSim({...window.simDefaults, ...options});
+    if (sim.inserted) await sim.history();
     const box = {sim, intents: [], bad: [], reads: 0};
     open = box;
     let done = false;
@@ -171,6 +233,7 @@ export function installSim(clock, skew = 0) {
     void p;
     if (!done) box.error = 'HUNG';
     box.player?.onIntent(i => box.intents.push({...i, now: performance.now() }));
+    const breaksNear = c => sim.breaks.some(b => c > b.at - 1 && c < b.at + .1);
     const look = () => {
       const r = box.player?.read();
       if (!r) return;
@@ -178,7 +241,9 @@ export function installSim(clock, skew = 0) {
       if (r.phase === 'content' && r.ready && !sim.inAd()) {
         const error = r.position - sim.content();
         if (sim.silent() && !box.allowSilent) box.bad.push('in raw ad while content ' + r.position.toFixed(2));
-        else if (Math.abs(error) > .15) box.bad.push(`position ${r.position.toFixed(2)} really ${sim.content().toFixed(2)}`);
+        // The video cannot stop just before a break in the ad map.
+        const limit = sim.inserted && breaksNear(r.position) ? .5 : .15;
+        if (!sim.silent() && Math.abs(error) > limit) box.bad.push(`position ${r.position.toFixed(2)} really ${sim.content().toFixed(2)}`);
       }
     };
     box.run = async ms => { for (let i = 0; i < ms; i += 10) { await advance(10); look(); } };

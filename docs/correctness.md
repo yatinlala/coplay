@@ -54,15 +54,13 @@ and ads on the live service still require independent acceptance tests.
 
 ## Current browser simulator coverage
 
-`tests/sim/world.js` checks the fixture's operation log, old-player calls,
-actual ad state, raw-to-content mapping, and remaining timer count after teardown.
-Every 250 ms it compares both reported positions with fixture truth and each
-other. Require five continuous seconds within 250 ms with correct progression
-within 60 seconds of the last disturbance. For generated ad-free runs,
-`tests/sim/model.js` orders effective native controls by their simulated arrival
-at the host. It predicts final play/pause and the destination of a seek while
-paused, not exact elapsed playback after a play. It assumes the initial paused
-players and fixed propagation delay of these scenarios, not arbitrary networks.
+`tests/sim/scenario.js` generates outages, variable propagation and seek delays, clock
+offsets, and either competing controls or natural one-sided or unequal ads with optional
+buffering and early countdown disappearance. Each history runs with and without
+Peacock's ad map. `tests/sim.spec.js` also provides
+hand-written histories for buffering, player replacement, and deliberate pause and seek
+commands during a partition. Seeds 159, 396, 567 and 819 are stored as explicit
+histories, so that changes to the generator do not affect them.
 
 `tests/sim/world.js` checks the fixture's operation log, calls to replaced players, the
 actual ad state, the mapping from raw to content time, and the number of timers that

@@ -1,12 +1,13 @@
 import { contentId, peacockPlayer, peacockReady, trace, unexplainedPause } from '../adapters/peacock/player';
 import { probe, video } from '../adapters/peacock/dom';
+import { currentStream } from '../adapters/peacock/track';
 import { diagnostics } from '../diagnostics/probe';
 import { note } from '../diagnostics/report';
 import { overlay } from './overlay';
 import { createParty, type PairAction } from './session';
 
 const recorder = diagnostics(probe);
-const party = createParty({video, contentId, ready: peacockReady, attach: peacockPlayer, trace, unexplainedPause});
+const party = createParty({video: currentStream, contentId, ready: peacockReady, attach: peacockPlayer, trace, unexplainedPause});
 export type Status = ReturnType<typeof recorder.status>;
 export type Action = 'status' | 'start' | 'stop' | 'export';
 

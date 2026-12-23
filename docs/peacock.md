@@ -1,47 +1,84 @@
 # Peacock player observations
 
-These measurements are from individual sessions, not constants. The adapter
-uses content seconds for synchronization and measures the raw offset again
-when the segment changes. Use [the live testing guide](live-testing.md) to
-check behavior after player changes.
+These measurements describe individual sessions and are not constants. The adapter
+synchronizes in content seconds. It calculates them from Peacock's ad map if one is
+available, and otherwise measures the raw offset again when the segment changes. After Peacock changes its player, use [the live testing
+guide](live-testing.md) to verify this behavior.
 
 ## Content time and seeking
 
-- Capture a live trace of seeks, seek-related waiting and an ad break.
-  One session: countdown visible ~76 s, same video and continuously
-  advancing time. Separate paused reading: raw 1022.14 / 3557.55 vs UI
-  932 / 3543 seconds. Do not assume a fixed offset or known pre-roll.
-- Check UI clocks across a break and two subsequent seeks. Second trace:
-  UI total 59:03, raw duration 3542.539 s. At 14:11 raw was 851.108 s.
-  Countdown visible 45.009–106.002 s into recording; clocks absent for
-  all 244 countdown samples and two more samples (500 ms). Wait for
-  stable content evidence, not just countdown disappearance. After the
-  break, native seeks to 18:02 and 15:48 landed at raw 1142.060 and
-  1008.060 s (+60.060 s each). UI ticks are coarse; do not use them
-  directly for subsecond drift correction or infer offset from wall time.
-- Seek across an already watched break in both directions, same session.
-  Native seeks: 13:29 → raw 809.000, 13:53 → 833.000, 15:55 → 1015.060.
-  No countdown or clock loss. Offset depends on target segment, not ads
-  watched since launch. During scrubbing UI time previews a target before
-  raw time changes; use completed seeks, not previews, for calibration.
-- Live Windows Chrome console: `input[data-testid="scrubber-bar"]` is
-  a range in content seconds (max 3543). Dispatch bubbling mousedown,
-  set the native HTMLInputElement value, dispatch bubbling input, then
-  mouseup. Input alone did not seek. Targets 975, 810, 965 landed at
-  raw 1035.060, 810.000, 1025.060 respectively. No React bridge needed
-  for these tests; old pips-wrapper ancestor no longer exposed seek.
-- Playwright isolated-world test of `src/adapters/peacock/seek.ts` on
-  Windows Chrome. At seeked, content 975/965 → raw 1035.060/1025.060.
-  UI ticked +1 s during each 1.2 s paused interval, raw stayed fixed.
-  Do not use slider alone for drift, or auto-play to fix UI. See `docs/live-testing.md`.
-- Peacock Player (`src/adapters/peacock/player.ts`), live in an isolated
-  world: subsecond seeks paused, playing (<1 s correction) and across the watched
-  break landed within 0.02 s in 70–381 ms; no false user intents.
-- Installed extension, two live Peacock windows on one machine and account
-  (historical local test): play, pause and seek from either side, gap
-  at most 79 ms in 11 readings. Scripted controls, no ads, local ICE only.
-- Real mouse clicks on native controls from either window, playing, paused,
-  several at once and from both sides at once.
+- First live trace, with seeks, seek-related waiting and an ad break. The countdown was
+  visible for about 76 s, while the same video element advanced continuously. In a
+  separate reading while paused, raw time was 1022.14 of 3557.55 s and the UI displayed
+  932 of 3543 s. Do not assume a fixed offset or a known pre-roll.
+- Second trace, with UI clocks across a break and two subsequent seeks. The UI total was
+  59:03 and the raw duration 3542.539 s. At 14:11, raw time was 851.108 s. The countdown
+  was visible from 45.009 to 106.002 s into the recording. The clocks were absent in all
+  244 countdown samples and in two more samples (500 ms). Wait for stable evidence of
+  content, not only for the countdown to disappear. After the break, native seeks to
+  18:02 and 15:48 landed at raw 1142.060 and 1008.060 s, an offset of +60.060 s each.
+  UI clock updates are coarse. Do not use them directly for subsecond drift correction,
+  and do not infer the offset from wall time.
+- Seeks across a watched break in both directions, in the same session. Native seeks to
+  13:29, 13:53 and 15:55 landed at raw 809.000, 833.000 and 1015.060 s. Neither the
+  countdown appeared nor the clocks disappeared. The offset depends on the target
+  segment, not on the ads watched since launch. During scrubbing, the UI displays a
+  preview of the target before raw time changes. Calibrate with completed seeks, not
+  previews.
+- Live console in Chrome on Windows. `input[data-testid="scrubber-bar"]` is a range in
+  content seconds (maximum 3543). To seek, dispatch a bubbling mousedown, set the native
+  HTMLInputElement value, dispatch a bubbling input event, then a mouseup. An input event
+  alone did not seek. The targets 975, 810 and 965 landed at raw 1035.060, 810.000 and
+  1025.060 s. These tests required no access to React internals. The former pips-wrapper
+  ancestor no longer exposed a seek function.
+- Playwright test of `src/adapters/peacock/seek.ts` in an isolated world, in Chrome on
+  Windows. When `seeked` fired, content positions 975 and 965 corresponded to raw 1035.060
+  and 1025.060 s. The UI advanced by 1 s during each paused interval of 1.2 s, while raw
+  time stayed fixed. Do not measure drift with the slider alone, and do not start playback
+  to correct the UI. See [the live testing guide](live-testing.md).
+- Peacock adapter (`src/adapters/peacock/player.ts`), live in an isolated world. Subsecond
+  seeks while paused, during playback (corrections under 1 s) and across the watched break
+  landed within 0.02 s of the target after 70–381 ms. The adapter reported no false user
+  intents.
+- Installed extension with two live Peacock windows on one machine and account (historical
+  local test). After play, pause and seek from either side, the difference was at most 79 ms
+  in 11 readings. The test used scripted controls and local ICE only, without ads.
+- Real mouse clicks on native controls were also tested: from either window, while playing
+  and paused, several in quick succession, and from both sides at the same time.
+
+## Ad map
+
+Peacock's player downloads a description of each video as `application/vnd.psf+json`.
+`src/extension/page.ts` copies the times and durations of its ad breaks. It never changes a
+request or response, and it does not pass on addresses. Recorded on 2026-12-22 with two
+episodes of a series and one movie:
+
+- `periods[0].events.sgai.opportunities` lists the breaks in content seconds. The ads are in
+  `resolved`, or in a separate `ads.json` response about 1 s later. They differ each time the
+  video is loaded.
+- A break is added to raw time when it plays, and remains there until the video is loaded
+  again. The raw start of a break is its content time plus the lengths of all earlier breaks
+  that have played. Breaks that were skipped by resuming or seeking are not included. Native
+  seeks landed within 1 ms of the calculated position.
+- Peacock can omit a listed ad. In one break, 75.075 s of ads were listed but 60.06 s played.
+  The countdown shows the seconds until the end of the whole break, which exposes the
+  difference when the break starts. It continues while an ad is stalled, so later readings
+  are not reliable. A seek to a whole second also reveals the actual length.
+- Peacock calculates the start of a break from the listed lengths of the earlier breaks. An
+  omitted ad therefore delays all later breaks by its length. After 30.03 s were omitted from
+  one break, the next one played at 768.89 instead of 738.863 s of content.
+- The scrubber is removed within 40 ms of the start of an ad.
+- The countdown appears up to 0.9 s before the raw start of the break.
+- A seek to a position less than about 0.92 s before a played break lands at the end of the
+  break. A direct change of `currentTime` lands 0.5 s later still.
+- A direct change of `currentTime` to a position that is not loaded never completes. A
+  scrubber seek loads any position.
+- `video.duration` initially includes only the content and the first ad before it. It grows
+  as more is loaded. The first seek beyond it landed about 4.6 s early, while the scrubber
+  displayed the target.
+
+If the map is missing, invalid or contradicts the player, the adapter discards it and measures
+positions instead.
 
 ## Ad breaks and player replacement
 

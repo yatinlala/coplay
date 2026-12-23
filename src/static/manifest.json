@@ -6,6 +6,11 @@
   "action": { "default_popup": "popup.html" },
   "content_scripts": [{
     "matches": ["https://www.peacocktv.com/*"],
+    "js": ["page.js"],
+    "run_at": "document_start",
+    "world": "MAIN"
+  }, {
+    "matches": ["https://www.peacocktv.com/*"],
     "js": ["content.js"]
   }]
 }

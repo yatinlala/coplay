@@ -5,7 +5,7 @@ export default defineConfig({
   build: {
     outDir: 'build/extension',
     rolldownOptions: {
-      input: ['src/extension/content.ts', 'src/ui/popup.ts', 'src/ui/pair.ts'],
+      input: ['src/extension/content.ts', 'src/extension/page.ts', 'src/ui/popup.ts', 'src/ui/pair.ts'],
       output: { entryFileNames: '[name].js' },
     },
   },

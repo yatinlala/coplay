@@ -29,5 +29,6 @@ export function scheduler(start = 0, flush = async () => {}) {
     }
     now = end;
   }
-  return {now: () => now, after, advance, timer, cancel, pending: () => queue.size, clear: () => queue.clear()};
+  return {now: () => now, after, advance, timer, cancel, pending: () => queue.size, tasks: () => [...queue],
+    clear: (keep = []) => { for (const t of queue) if (!keep.includes(t)) queue.delete(t); }};
 }

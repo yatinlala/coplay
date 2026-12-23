@@ -1,18 +1,11 @@
 import type { Intent, Player } from '../../sync/contracts.ts';
 import { video as findVideo, countdown, slider, contentSlider } from './dom.ts';
+import { note, pausedUnexpectedly } from './log.ts';
+import { mappedPlayer } from './mapped.ts';
 import { seekPeacock } from './seek.ts';
+import { timelineOf } from './track.ts';
 
-// What the adapter saw and did lately, for debugging. Times and positions only.
-export const trace: string[] = [];
-function note(what: string, ...numbers: (number | undefined)[]) {
-  trace.push([Date.now() / 1000, ...numbers].map(n => n?.toFixed(2)).join(' ') + ' ' + what);
-  if (trace.length > 2000) trace.splice(0, 500);
-}
-
-// When the video last paused without a click or key. That can be a headphone
-// button, or Peacock taking the video down because of an error.
-let unexplained = -Infinity;
-export const unexplainedPause = () => unexplained;
+export { trace, unexplainedPause } from './log.ts';
 
 const settle = 20000;
 const speedup = 0.08;
@@ -56,7 +49,10 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
   const found = findVideo();
   if (!found || ui() === undefined) throw new Error('Open a Peacock video and let any ad finish');
   const video = found;
-  // The scrubber maximum rounds up (e.g. 599.539 displays as 600).
+  const timeline = timelineOf(video);
+  if (timeline) return mappedPlayer(video, contentId, timeline);
+  // Without a map, for example after an update of Peacock, measure positions instead.
+  // The scrubber maximum is rounded up. For example, 599.539 is displayed as 600.
   const seekLimit = Math.max(0, Math.floor(Number(slider()!.max)) - 1);
   let offset: number | undefined;
   let goal: Goal | undefined;
@@ -429,7 +425,7 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
   function onToggle() {
     if (video.paused === !playing || video.ended) return;
     playing = !video.paused;
-    if (!playing && performance.now() - pressed > 1500) unexplained = performance.now();
+    if (!playing && performance.now() - pressed > 1500) pausedUnexpectedly();
     tell({action: playing ? 'play' : 'pause'});
   }
 

@@ -5,7 +5,8 @@ import { setupPlayer } from './peacock-sim.js';
 
 let code;
 const test = base.extend({
-  page: async ({playwright}, use) => {
+  mapped: [false, {option: true}],
+  page: async ({playwright, mapped}, use) => {
     const browser = await playwright.chromium.launch({executablePath});
     const page = await browser.newPage();
     page.on('pageerror', e => errors.push(e.message));
@@ -14,6 +15,7 @@ const test = base.extend({
     await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
     await setupPlayer(page);
     await page.addScriptTag({content: code});
+    await page.evaluate(inserted => { window.simDefaults = {inserted}; }, mapped);
     await use(page);
     await browser.close();
     expect(errors).toEqual([]);
@@ -61,8 +63,9 @@ test('calibration: positions, wrong and paused sliders, near 0 and the end', asy
   }
 });
 
-for (const length of lengths) test(`calibration around a watched ${length} s break`, async ({page}) => {
-  for (const at of [97.2, 98.5, 99.4, 99.9, 101.3, 103, 112]) for (const startWrong of [0, 17]) {
+for (const length of lengths) test(`calibration around a watched ${length} s break`, async ({page, mapped}) => {
+  // With an ad map, a player cannot stop less than 0.92 s before a watched break.
+  for (const at of [97.2, 98.5, mapped ? 99.05 : 99.4, 99.9, 101.3, 103, 112]) for (const startWrong of [0, 17]) {
     const r = await page.evaluate(async a => { const b = await begin({at: a.at, startWrong: a.startWrong, breaks: [{at: 100, length: a.length, watched: true}]});
       b.sim.breaks; return b.end(); }, {at, length, startWrong});
     await test.step(`at ${at} wrong ${startWrong}`, () => clean(r, {at}));
@@ -82,7 +85,8 @@ test('calibration right after an ad, while the slider still shows 0', async ({pa
   expect(r.real).toBeGreaterThan(100); expect(r.real).toBeLessThan(104);
 });
 
-test('ad beginning during calibration fails visibly without touching the ad', async ({page}) => {
+test('an ad that starts during calibration causes an error and is not controlled', async ({page, mapped}) => {
+  test.skip(mapped, 'A mapped player requires no calibration.');
   for (const lag of [0, 25]) for (const at of [97.5, 99.8, 99.98]) {
     const r = await page.evaluate(async ([at, lag]) => { const b = await begin({at, lag, playing: true, breaks: [{at: 100}]}); const left = b.sim.log.length;
       await advance(90000); return {error: b.error, violations: b.sim.violations, later: b.sim.log.length - left}; }, [at, lag]);
@@ -244,7 +248,8 @@ test('an ad that starts during a coarse or fine seek is not controlled', async (
   for (const delta of [.4, -20, 20]) for (let lead = 0; lead < 400; lead += 7) {
     const r = await page.evaluate(async ([delta, lead]) => {
       const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 15}]}); await b.run(3000); await advance(27);
-      // A countdown shows up at any moment of the seek, as when an ad is inserted late.
+      // The countdown can appear at any point during the seek, as it does when an ad
+      // is inserted late.
       b.player.seek(b.sim.content() + delta);
       await advance(lead);
       const s = b.sim.slider(), cd = document.querySelector('#cd');
@@ -313,7 +318,18 @@ test('out-of-range and boundary targets neither throw nor block the adapter', as
   for (const [, e, t] of r) { expect.soft(e).toBeUndefined(); expect.soft(t).not.toBe('TIMEOUT'); }
 });
 
-test('playing to the end', async ({page}) => {
+test('a target far beyond the end stops at the end', async ({page, mapped}) => {
+  test.skip(!mapped, 'The engine limits targets. Only the ad map could be discarded by one.');
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 50, breaks: [{at: 100, watched: true}]});
+    b.player.cue(700, false);
+    return b.end({took: await b.content(9000)});
+  });
+  expect(r.took).toBeLessThan(3000);
+  expect(r.real).toBeGreaterThan(599);
+});
+
+test('playback reaches the end without an error', async ({page}) => {
   const r = await page.evaluate(async () => { const b = await begin({at: 596, playing: true}); await b.run(6000); return b.end(); });
   expect(r.intents).toEqual([]); expect(r.bad).toEqual([]);
 });
@@ -336,23 +352,80 @@ test('a seek during or immediately after another seek is not detected as an ad',
   }
 });
 
-// Random mixtures of user controls, commands, breaks and timings. Commands are
-// only given in content, as the engine does. Intents may never be missed,
-// invented, or refer to a place other than where the player then is.
-for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async ({page}) => {
+test('an ad that is listed but not played does not affect later positions', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map lists ads.');
+  for (const omitted of [[15.015], [30.03], [15.015, 30.03]]) for (const seek of [false, true]) {
+    const r = await page.evaluate(async ([omitted, seek]) => {
+      const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 60.06, omitted}, {at: 300, length: 30.03}]});
+      if (seek) b.player.seek(120.4);
+      await b.ad();
+      const lasted = await b.content();
+      b.player.pause();
+      b.player.seek(200.3); await b.content();
+      return b.end({lasted});
+    }, [omitted, seek]);
+    clean(r, {at: 200.3, within: .05});
+    expect.soft(r.lasted).toBeLessThan(63000);
+  }
+});
+
+test('the ad map is used when several ads precede the content', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map lists ads.');
+  for (const listed of [[65.06], [15.015, 15.015, 30.03, 5]]) {
+    const r = await page.evaluate(async listed => {
+      trace.length = 0;
+      const b = await begin({at: 20, breaks: [{at: 0, length: 65.06, listed, watched: true}, {at: 300, length: 30.03}]});
+      b.player.seek(200.3); await b.content();
+      return b.end({used: trace.some(line => line.includes('map (duration'))});
+    }, listed);
+    clean(r, {at: 200.3, within: .05});
+    expect.soft(r.used).toBe(true);
+  }
+});
+
+test('an ad that stalls does not change the length of its break', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map lists ads.');
+  for (const at of [100, 1500, 20000]) for (const ms of [4000, 14000, 16000]) {
+    const r = await page.evaluate(async ([at, ms]) => {
+      const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 60.06, listed: [15.015, 15.015, 30.03]}, {at: 300, length: 30.03}]});
+      await b.ad(); await b.run(at); b.sim.buffer(ms); await b.run(ms);
+      await b.content(); b.player.pause(); b.player.seek(200.3); await b.content();
+      return b.end();
+    }, [at, ms]);
+    clean(r, {at: 200.3, within: .05});
+  }
+});
+
+test('a discarded map produces no further seek intents', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map can be discarded.');
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 30.03, listed: [47]}]});
+    await b.ad(); await b.run(6000);
+    const phase = b.player.read().phase;
+    await b.run(40000); b.sim.user.pick(300); await b.run(1000);
+    return {phase, intents: b.intents};
+  });
+  expect(r).toEqual({phase: 'unknown', intents: []});
+});
+
+// Random combinations of user controls, commands, breaks and timings. Commands are
+// issued only during content, as the engine does. The adapter must report every
+// intent, must not report an intent that did not occur, and must report the position
+// at which the player then is.
+for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async ({page, mapped}) => {
   test.setTimeout(300000);
   const failures = [];
-  for (let seed = Number(process.env.SEED ?? shard); seed < Number(process.env.SEED ? +process.env.SEED + 1 : process.env.FUZZ ?? 400); seed += 4) {
-    const r = await page.evaluate(async seed => {
+  for (let seed = Number(process.env.SEED ?? process.env.FROM ?? 0) + (process.env.SEED ? 0 : shard); seed < Number(process.env.SEED ? +process.env.SEED + 1 : process.env.FUZZ ?? 400); seed += 4) {
+    const r = await page.evaluate(async ([seed, mapped]) => {
       let x = seed * 7919 + 17; const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
       const of = a => a[Math.floor(rnd() * a.length)];
       const b = await begin({at: 30 + rnd() * 20, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), quiet: rnd() < .4, seekMs: of([70, 150, 380]), landDelay: of([5, 60]), late: of([0, 300, 900]), uiLag: of([0, 20, 200]),
-        breaks: [{at: 80 + Math.floor(rnd() * 20), length: of([15, 30.03, 60.06]), watched: rnd() < .5}, {at: 150, length: of([15, 30.03, 90.1]), watched: rnd() < .5}]});
+        breaks: [{at: 80 + Math.floor(rnd() * 20), length: of([15, 30.03, 60.06]), watched: rnd() < .5, omitted: mapped ? of([[], [], [15.015], [30.03, 15.015]]) : []}, {at: 150, length: of([15, 30.03, 90.1]), watched: rnd() < .5}]});
       const notes = [], problems = [];
       const trace = window.trace ?? []; trace.length = 0;
       if (b.error) return {problems: [b.error]};
-      // The start of a late ad can equal the target in raw time: undecidable.
-      const near = c => b.sim.breaks.some(k => c > k.at - 4 && c < k.at + 3 || [0, b.sim.breaks[0].length].some(o => Math.abs(k.raw - c - o) < 1.6));
+      // Without an ad map, a target near a break cannot be distinguished from the ad.
+      const near = c => !mapped && b.sim.breaks.some(k => c > k.at - 4 && c < k.at + 3 || [0, b.sim.breaks[0].length].some(o => Math.abs(k.raw - c - o) < 1.6));
       for (let i = 0; i < 12; i++) {
         const r = b.player.read(), n = b.intents.length, content = r.phase === 'content' && !b.sim.inAd();
         const what = of(['play', 'pause', 'pick', 'jump', 'seek', 'cue', 'aplay', 'apause', 'nudge']);
@@ -385,7 +458,7 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
       await b.run(300);
       problems.push(...b.bad, ...b.sim.violations);
       return {problems, notes, trace, bad: b.bad, log: b.sim.log, intents: b.intents};
-    }, seed);
+    }, [seed, mapped]);
     if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(r.trace.join('\n'));
   }
   if (failures.length) console.log('FAILED', JSON.stringify(failures));

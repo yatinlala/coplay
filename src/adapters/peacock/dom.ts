@@ -35,6 +35,12 @@ export function slider() {
 
 export function countdown() { return visible('countdown'); }
 
+// Returns the seconds until the end of the break, if the countdown shows them.
+export function countdownSeconds() {
+  const match = document.querySelector('[data-testid="countdown"]')?.textContent?.trim().match(/^(?:(\d{1,2}):)?(\d{1,3})$/);
+  return match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : undefined;
+}
+
 export function contentSlider() {
   const input = slider();
   return input?.max && !input.disabled && !countdown() ? input : undefined;

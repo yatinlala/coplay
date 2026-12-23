@@ -15,9 +15,9 @@ Coplay is a Chrome extension that synchronizes Peacock playback between two user
 ## Structure
 
 - `src/sync/` contains the engine. It has no DOM, Chrome or Peacock dependencies and uses only the interfaces in `src/sync/contracts.ts`.
-- `src/adapters/peacock/` contains all Peacock selectors, time mapping and ad detection.
+- `src/adapters/peacock/` contains all Peacock selectors, time mapping and ad detection. `mapped.ts` controls players with an ad map, and `player.ts` measures positions if there is none.
 - `src/transport/` contains pairing and the WebRTC connection.
-- `src/extension/` connects these parts in the content script. `src/ui/` contains the popup and the pairing page.
+- `src/extension/` connects these parts in the content script. `page.ts` runs in the page itself and only reads Peacock's ad map. `src/ui/` contains the popup and the pairing page.
 
 ## Code
 
