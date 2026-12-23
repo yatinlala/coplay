@@ -98,7 +98,7 @@ tests/fuzz.js`), and the conversion between raw and content time (`tests/map.js`
 `tests/wiring.js` runs two independent sessions over simulated
 WebRTC.
 
-The browser tests require Chromium:
+The browser tests require Chromium, OpenSSL, and FFmpeg with libvpx and libopus:
 
 - `npm run sim` runs the built content script twice against two simulated Peacock
   players on one virtual clock. See [the correctness contract](docs/correctness.md).
@@ -112,10 +112,11 @@ The browser tests require Chromium:
   every kind of leak. It requires no Peacock login.
 - `tests/adapter.spec.js` runs the Peacock adapter against `tests/peacock-sim.js`, a
   scripted player that reproduces behavior recorded on live Peacock. It runs once with
-  Peacock's ad map (`--project=mapped`) and once without it. `FUZZ=12000`
-  increases the number of random sessions and `FROM=4000` skips the first ones. `SEED=n SHOW=1` replays one session and
-  prints its trace. See [the player observations](docs/peacock.md). Reproduce newly
-  observed Peacock behavior in the simulator before you fix it.
+  Peacock's ad map (`--project=mapped`) and once without it (`--project=default`).
+  `FUZZ=12000` runs the random sessions with seeds below 12,000, and `FROM=4000` skips the
+  first 4,000. `SEED=n SHOW=1` replays one session and prints its trace. See [the player
+  observations](docs/peacock.md). Reproduce newly observed Peacock behavior in the
+  simulator before you fix it.
 - `tests/party.spec.js` and `tests/pair.spec.js` run two packaged extensions with
   real WebRTC on a simulated Peacock page with ads.
 - `tests/hidden.spec.js` hides the tab on one side without Playwright's visibility
@@ -124,7 +125,8 @@ The browser tests require Chromium:
 - `npm run test:network` places each browser in its own home network behind a NAT
   router. It covers delay, packet loss, interrupted links, Wi-Fi loss, blocked direct
   paths and the TURN backup. It requires Linux, `ip`, `nft`, `tc` and `coturn`, but
-  not root. `tests/network/lab.sh` can run any command in this environment.
+  not root. It uses `/usr/bin/chromium` unless `CHROMIUM` specifies another path.
+  `tests/network/lab.sh` can run any command in this environment.
 
 ## How synchronization works
 
@@ -165,7 +167,8 @@ has no matching player, report that as well.
 `build/` is generated and safe to delete. Keep private traces and saved releases in
 `.local/`, outside the build. Git ignores both directories.
 
-Install Node 24, npm and FFmpeg with libvpx. From the repository root, run:
+Install Node 24, npm, OpenSSL, and FFmpeg with libvpx and libopus. From the repository
+root, run:
 
 ```sh
 npm ci

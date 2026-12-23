@@ -49,7 +49,9 @@ async function handle(action: Action | PairAction) {
     case 'stop': recorder.stop(); break;
     case 'status': break;
     case 'export': return {trace: recorder.trace};
-    default: throw new Error('Unknown action');
+    default:
+      action satisfies never;
+      throw new Error('Unknown action');
   }
   return recorder.status();
 }

@@ -427,6 +427,7 @@ test('a discarded map produces no further seek intents', async ({page, mapped}) 
 // intent, must not report an intent that did not occur, and must report the position
 // at which the player then is.
 for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async ({page, mapped}) => {
+  test.skip(!!process.env.SEED && shard > 0, 'SEED selects a single session.');
   test.setTimeout(300000);
   const failures = [];
   for (let seed = Number(process.env.SEED ?? process.env.FROM ?? 0) + (process.env.SEED ? 0 : shard); seed < Number(process.env.SEED ? +process.env.SEED + 1 : process.env.FUZZ ?? 400); seed += 4) {
@@ -473,7 +474,8 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
       problems.push(...b.bad, ...b.sim.violations);
       return {problems, notes, trace, bad: b.bad, log: b.sim.log, intents: b.intents};
     }, [seed, mapped]);
-    if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(r.trace.join('\n'));
+    if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)});
+    if (process.env.SHOW && (process.env.SEED || r.problems.length)) console.log(r.trace?.join('\n'));
   }
   if (failures.length) console.log('FAILED', JSON.stringify(failures));
   expect(failures).toEqual([]);

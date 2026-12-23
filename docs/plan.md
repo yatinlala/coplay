@@ -91,8 +91,9 @@ server, remote code or media sharing. Test each behavior before marking it as co
 ## 6. Hardening and release
 
 - [x] Display the status over the video, provide redacted reports, check versions and reconnect.
-- Known defect without an ad map: about 1 in 4,400 random adapter sessions fails, because a button is pressed within
-  milliseconds of a commanded seek or a seek lands within about a second of a break.
+- Known defect without an ad map: about 1 in 4,400 random adapter sessions fails, because a button
+  is pressed within milliseconds of a commanded seek or a seek lands within about a second of a
+  break.
 - [ ] Complete tests for navigation, teardown, malformed input and long sessions. Run CI from a clean
       installation. Complete packaging and the troubleshooting guide.
 - [ ] Later: pairing with QR codes, support for page reloads, which would require an offscreen document

@@ -148,7 +148,9 @@ export function createParty(source: Source) {
         if (!current) throw new Error('Not connected');
         current.resync();
         break;
-      default: throw new Error('Unknown pairing request');
+      default:
+        request satisfies never;
+        throw new Error('Unknown pairing request');
     }
     return status();
   }

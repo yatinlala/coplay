@@ -2,8 +2,9 @@
 
 These measurements describe individual sessions and are not constants. The adapter
 synchronizes in content seconds. It calculates them from Peacock's ad map if one is
-available, and otherwise measures the raw offset again when the segment changes. After Peacock changes its player, use [the live testing
-guide](live-testing.md) to verify this behavior.
+available, and otherwise measures the raw offset again when the segment changes. After
+Peacock changes its player, use [the live testing guide](live-testing.md) to verify this
+behavior.
 
 ## Content time and seeking
 
@@ -82,7 +83,8 @@ positions instead.
 
 ## Ad breaks and player replacement
 
-`tests/peacock-sim.js` or `tests/party.spec.js` covers these observations:
+`tests/peacock-sim.js`, `tests/party.spec.js` or `tests/wiring.js` covers these
+observations, except for the interval between error pages:
 
 - When a seek crosses an unwatched break during playback, raw time jumps to the ad. The
   countdown appears up to about 0.9 s later, while the scrubber displays the target.
