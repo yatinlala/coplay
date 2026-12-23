@@ -115,13 +115,21 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     } else coarse(target, pause);
   }
 
+  // Continues a seek that ended too early. Peacock ignores the scrubber if it already displays
+  // the selected second, so the raw time is set directly if the target is loaded.
+  function finish(target: number, tries: number, pause = false) {
+    const aim = timeline.reachable(target);
+    if (!pause && buffered(aim + timeline.offset(aim))) fine(target, tries + 1);
+    else coarse(target, pause, tries + 1);
+  }
+
   function arrive() {
     if (!goal || ad) return;
     const {kind, target, pause, tries} = goal;
     const at = timeline.locate(video.currentTime).position;
     // A seek beyond the duration of the video lands too early, also if the user started it.
     if (kind === 'user' && goal.second !== undefined && at < target - 0.5 && tries < 3 && !timeline.unplayed(at, target)) {
-      return coarse(target, false, tries + 1);
+      return finish(target, tries);
     }
     if (kind === 'coarse') {
       // An earlier seek ended. Peacock can start a scrubber seek with a delay.
@@ -131,7 +139,7 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
         note('unexpected position (expected, actual)', target, at);
         // A seek beyond the duration of the video lands too early. The duration grows
         // as Peacock loads more, so repeat the seek before discarding the map.
-        if (tries < 3) return coarse(target, pause, tries + 1);
+        if (tries < 3) return finish(target, tries, pause);
         goal = undefined;
         return abandon();
       }
@@ -184,6 +192,12 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     } else if (goal && video.seeking && now() - goal.at > 3000 && goal.kind !== 'user' && goal.tries < 3) {
       note('stuck', goal.target);
       coarse(goal.target, goal.pause, goal.tries + 1);
+    } else if (goal?.kind === 'coarse' && !goal.began && !video.seeking && now() - goal.at > 1500) {
+      // Peacock ignored the scrubber. The third attempt selects a different second.
+      note('ignored', goal.target);
+      const {target, pause, tries} = goal;
+      goal = undefined;
+      if (tries < 3) coarse(target, pause, Math.max(2, tries + 1));
     } else if (goal?.waiting && !video.seeking) arrive();
     if (!video.seeking) before = video.currentTime;
   }

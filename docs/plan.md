@@ -101,7 +101,8 @@ server, remote code or media sharing. Test each behavior before marking it as co
   of the start of an unplayed break, the adapter can report an ad until someone presses play (random
   session 12866).
 - [x] Run a party between two windows on live Peacock, across two ad breaks and with competing seeks.
-      The median difference between the positions was 11 ms. Both windows ran on one computer.
+      The median difference between the positions was about 10 ms. Both windows ran on one
+      computer.
 - [ ] Complete tests for navigation, teardown, malformed input and long sessions. Run CI from a clean
       installation. Complete packaging and the troubleshooting guide.
 - [ ] Later: pairing with QR codes, support for page reloads, which would require an offscreen document

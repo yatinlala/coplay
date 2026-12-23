@@ -80,7 +80,9 @@ episodes of a series and one movie:
   scrubber seek loads any position.
 - `video.duration` initially includes only the content and the first ad before it. It grows
   as more is loaded. The first seek beyond it landed about 2 to 5 s early, while the scrubber
-  displayed the target. This also affects seeks by the user, so the adapter completes them.
+  displayed the target. This also affects seeks by the user, so the adapter completes them. If
+  the video is paused, Peacock then ignores the same second on the scrubber, so the adapter sets the
+  raw time or selects a different second.
 
 If the map is missing, invalid or contradicts the player, the adapter discards it and measures
 positions instead. The player contradicts the map if a countdown matches no listed break, or if

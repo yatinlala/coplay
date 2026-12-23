@@ -112,7 +112,7 @@ export function installSim(clock, skew = 0) {
     def('readyState', () => seeking ? 1 : readyState); def('duration', duration);
     v.play = async () => { guard('play'); if (paused) { paused = false; fire('play'); if (ad?.hidden) setTimeout(() => enter(ad.b), 60); } };
     v.pause = () => { guard('pause'); if (!paused) { paused = true; fire('pause'); } };
-    let s, dragging = false, chosen, disposed = false;
+    let s, dragging = false, chosen, early, disposed = false;
     function slider(value) {
       if (disposed) return;
       s?.remove();
@@ -126,6 +126,10 @@ export function installSim(clock, skew = 0) {
     }
     function go(c, button) {
       if (gone) return;
+      // Observed live while paused: after a seek that landed early, Peacock ignores the same
+      // second because the scrubber already displays it.
+      if (paused && early === c) return;
+      early = undefined;
       if (ad?.hidden) { s.value = c; return; } // Observed live: the ad ignores seeks until the user presses play.
       wrong = 0;
       if (ad) { ad = null; landing = undefined; } // Not recorded: assume that a seek before the countdown cancels the ad.
@@ -153,7 +157,9 @@ export function installSim(clock, skew = 0) {
         // Observed live: the buttons move the video before the scrubber updates.
         const follow = () => { if (s?.isConnected) s.value = c; };
         if (o.uiLag && button) setTimeout(follow, o.uiLag); else follow();
-        move(raw(c));
+        const to = raw(c);
+        move(to);
+        if (o.inserted && t < to - 1) early = c;
       }
     }
     // Observed live: the countdown shows the seconds until the end of the whole break. It
