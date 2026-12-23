@@ -25,7 +25,10 @@ open virtual machine window and no approval for each connection. Prepare the mac
 The script creates a standard Windows account without a password and enables automatic sign-in for
 it. Other accounts keep their passwords and PINs. When this account signs in, a scheduled task
 starts Chrome with a separate profile. The script also installs an SSH server that accepts only a
-key from the host computer. The key permits a tunnel to Chrome, but no commands or file access.
+key from the host computer. `setup` determines the address of the host computer if the virtual
+machine uses a libvirt network. Otherwise, specify it with `--host`. These restrictions apply to every account, so
+SSH access that was configured earlier for other accounts stops working. The key permits a tunnel to
+Chrome, but no commands or file access.
 Standby is disabled. Run the script with `-Remove` to remove the account, the task, the access and
 automatic sign-in.
 
@@ -36,8 +39,15 @@ echo 'return peacock().length' | npm run --silent live -- run
 npm run live -- down                # close the test browser and disconnect
 ```
 
+`up` can take several minutes while Windows starts. The new Chrome profile does not contain Coplay.
+Load a build in it, as described below, before you test the extension.
+
 `down` shuts Windows down only if `up` started it. Add `--keep` to leave it running or `--shutdown`
-to shut it down in either case, which also closes other programs in Windows. Anyone who can run
+to shut it down in either case, which also closes other programs in Windows. If Windows keeps
+running, Chrome opens again on Peacock's home page, so that the next `up` can connect.
+
+Only one person or agent can use the virtual machine at a time. If a command that uses `run` is
+interrupted, its script continues in the daemon until it finishes or `down` runs. Anyone who can run
 these commands controls the test profile and its Peacock account.
 
 ## Manual setup

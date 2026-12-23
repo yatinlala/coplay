@@ -17,7 +17,8 @@ Coplay is a Chrome extension that synchronizes Peacock playback between two user
 - `src/sync/` contains the engine. It has no DOM, Chrome or Peacock dependencies and uses only the interfaces in `src/sync/contracts.ts`.
 - `src/adapters/peacock/` contains all Peacock selectors, time mapping and ad detection. `mapped.ts` controls players with an ad map, and `player.ts` measures positions if there is none.
 - `src/transport/` contains pairing and the WebRTC connection.
-- `src/extension/` connects these parts in the content script. `page.ts` runs in the page itself and only reads Peacock's ad map. `src/ui/` contains the popup and the pairing page.
+- `src/extension/` connects these parts in the content script. `page.ts` runs in the page itself and only reads Peacock's ad map. `src/ui/` contains the popup and the pairing page, and `src/static/` contains their HTML and the manifest.
+- `src/diagnostics/` records player traces and creates redacted reports.
 
 ## Code
 
@@ -37,8 +38,9 @@ Coplay is a Chrome extension that synchronizes Peacock playback between two user
 - To run the random sync tests faster, divide the seeds between processes: `START=250 SEEDS=250 node --test tests/fuzz.js`.
 - When a random test fails, report its seed and pin the failure as an explicit regression test.
 - Avoid fixed sleeps. Use virtual time or poll for the condition with a deadline. To verify sustained playback, sample it throughout the interval.
-- Use `npm run live` to test on real Peacock when the user asks for it. See [the live testing guide](docs/live-testing.md). It controls a signed-in browser in a Windows virtual machine that the user may also use for other work. Access only the Coplay test profile and never change account settings. It works only on the computer on which it was set up.
-  - To start the virtual machine, run `npm run live -- up`. Do not open virt-manager.
+- Use `npm run live` to test on real Peacock when the user asks for it. See [the live testing guide](docs/live-testing.md). It controls a signed-in browser in a Windows virtual machine that the user may also use for other work. Access only the Coplay test profile and never change account settings. It works only in the checkout in which it was set up. Do not run `setup` again in another checkout or worktree.
+  - To start the virtual machine, run `npm run live -- up`. Do not open virt-manager. The command can take several minutes, so allow at least ten minutes before a timeout.
+  - Only one agent can use the virtual machine at a time. If `up` reports that the connection is already open, ask the user before you continue, and do not run `down`.
   - When you finish testing, always run `npm run live -- down`. It shuts Windows down if `up` started it, and otherwise leaves it running because the user may be using it.
   - When the user asks you to stop the virtual machine, run `npm run live -- down --shutdown`. This also closes any other programs that are open in Windows.
 

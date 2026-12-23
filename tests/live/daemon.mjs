@@ -21,6 +21,9 @@ const open = async (port, timeout) => {
 const ports = process.argv.slice(2);
 const browser = ports.length ? undefined : await open(19223, 1800000);
 const context = browser?.contexts()[0];
+// Commands that are still running fail when the browser disconnects. Exit afterwards, so
+// that "npm run live -- up" connects again instead of reusing an unusable connection.
+browser?.on('disconnected', () => setTimeout(() => process.exit(1), 1000));
 const sides = {}; // with two browsers, A and B, each {browser, context}
 const connect = async (name, timeout = 110000) => {
   const side = await open(ports['AB'.indexOf(name)], timeout);

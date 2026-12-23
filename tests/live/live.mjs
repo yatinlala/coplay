@@ -13,6 +13,10 @@ const folder = resolve(here, '../../.local/live-vm');
 const file = name => join(folder, name);
 const sock = join(here, 'sock');
 const port = 19223;
+// Marks a virtual machine that "up" started. libvirt discards the mark when Windows shuts
+// down. A domain ID is not sufficient: IDs start at 1 again when libvirtd restarts, and
+// libvirtd exits after two minutes without a running virtual machine.
+const started = 'https://coplay.invalid/started';
 const usage = `Usage: npm run live -- COMMAND
 
   setup --share DIR --domain NAME [--host ADDRESS]
@@ -31,6 +35,10 @@ is determined automatically for a libvirt network.
 
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const json = async name => JSON.parse(await readFile(file(name), 'utf8'));
+async function config() {
+  if (!existsSync(file('config.json'))) throw new Error('Run "npm run live -- setup --share DIR" first');
+  return json('config.json');
+}
 async function until(what, seconds, check) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await wait(1000)) {
     const value = await check();
@@ -39,7 +47,8 @@ async function until(what, seconds, check) {
   throw new Error(`Timed out waiting for ${what}`);
 }
 
-const virsh = async (...args) => (await run('virsh', ['-c', 'qemu:///system', ...args])).stdout.trim();
+// virsh translates its output, for example the state "shut off".
+const virsh = async (...args) => (await run('virsh', ['-c', 'qemu:///system', ...args], {env: {...process.env, LC_ALL: 'C'}})).stdout.trim();
 async function address(domain) {
   return /(\d+(?:\.\d+){3})\//.exec(await virsh('domifaddr', domain))?.[1];
 }
@@ -67,7 +76,10 @@ async function start(name, mark, command, args) {
 }
 async function stop(name) {
   const pid = await alive(name);
-  if (pid) process.kill(pid);
+  if (pid) {
+    process.kill(pid);
+    await until(`the ${name} to stop`, 10, async () => !await alive(name));
+  }
   await rm(file(`${name}.json`), {force: true});
 }
 
@@ -107,12 +119,12 @@ async function setup({share, domain, host}) {
 }
 
 async function up() {
-  if (!existsSync(file('config.json'))) throw new Error('Run "npm run live -- setup --share DIR" first');
-  const {share, domain} = await json('config.json');
+  const {share, domain} = await config();
+  if (await alive('daemon')) console.log('The connection is already open. Another person or agent may be using it.');
   const state = await virsh('domstate', domain);
   if (state === 'shut off') {
     await virsh('start', domain);
-    await writeFile(file('started.json'), JSON.stringify({id: await virsh('domid', domain)}));
+    await virsh('metadata', domain, '--live', '--uri', started, '--key', 'coplay', '--set', '<started/>');
   }
   else if (state !== 'running') throw new Error(`The virtual machine is ${state}`);
   const result = join(share, 'coplay-live.json');
@@ -128,22 +140,26 @@ async function up() {
     if (error.stderr !== reason) console.error(reason = error.stderr);
     return false;
   }));
+  // After Windows restarts, the previous tunnel can remain open for up to a minute.
+  if (await alive('tunnel') && !await chrome()) await stop('tunnel');
   if (!await alive('tunnel')) {
     const forward = `127.0.0.1:${port}:127.0.0.1:9333`;
     await start('tunnel', forward, 'ssh', ['-N', '-o', 'ExitOnForwardFailure=yes', '-L', forward, ...sshArgs(vm, ip)]);
     await wait(1000);
+    // Otherwise the daemon could connect to a different browser on the same port.
+    if (!await alive('tunnel')) throw new Error(`The tunnel closed. See ${file('tunnel.log')}`);
   }
   // Chrome starts when Windows signs in to the test account.
   await until(`Chrome. Check that the ${vm.user} account is signed in to Windows`, 180, chrome);
   if (!await alive('daemon')) {
     await start('daemon', 'daemon.mjs', process.execPath, [join(here, 'daemon.mjs')]);
-    await until('the browser connection', 30, () => send('return "ready"').then(() => true, () => false));
+    await until(`the browser connection. See ${file('daemon.log')}`, 30, () => send('return "ready"').then(() => true, () => false));
   }
   await status();
 }
 
 async function status() {
-  const {domain} = await json('config.json');
+  const {domain} = await config();
   console.log(`Windows: ${await virsh('domstate', domain)}`);
   console.log(`Tunnel: ${await alive('tunnel') ? 'running' : 'stopped'}`);
   console.log(`Chrome: ${await chrome() ? 'reachable' : 'unreachable'}`);
@@ -161,14 +177,15 @@ async function probe([seconds, name = 'probe']) {
 
 async function down({keep, shutdown}) {
   if (keep && shutdown) throw new Error('Specify either --keep or --shutdown');
-  const {domain} = await json('config.json');
-  // libvirt assigns a new ID at each start, so a later start by the user does not match.
-  const started = await json('started.json').catch(() => undefined);
-  const ours = started && started.id === await virsh('domid', domain);
-  await send('const session = await browser.newBrowserCDPSession(); await session.send("Browser.close"); return "closed"').catch(() => {});
-  await stop('daemon');
+  const {domain} = await config();
+  const ours = (await virsh('metadata', domain, '--live', '--uri', started).catch(() => '')).includes('started');
+  // A daemon that was started manually uses the same socket and controls other browsers.
+  if (await alive('daemon')) {
+    await send('const session = await browser.newBrowserCDPSession(); await session.send("Browser.close"); return "closed"').catch(() => {});
+    await stop('daemon');
+    await rm(sock, {force: true});
+  }
   await stop('tunnel');
-  await rm(sock, {force: true});
   if (keep) return;
   if (await virsh('domstate', domain) !== 'running') console.log('Windows is not running');
   else if (ours || shutdown) {
@@ -176,7 +193,6 @@ async function down({keep, shutdown}) {
     await until('Windows to shut down', 180, async () => await virsh('domstate', domain) === 'shut off');
     console.log('Windows is shut down');
   } else console.log('Windows was not started by "up", so it keeps running');
-  await rm(file('started.json'), {force: true});
 }
 
 const {values, positionals: [command, ...rest]} = parseArgs({allowPositionals: true, options: {
