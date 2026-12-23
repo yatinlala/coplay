@@ -9,11 +9,29 @@ export async function setupPlayer(page) {
 // adapter.
 export function installSim(clock, skew = 0) {
   performance.now = () => clock.now() + skew;
-  window.setTimeout = clock.timer;
-  window.setInterval = (f, ms) => clock.timer(f, ms, ms);
-  window.clearTimeout = window.clearInterval = clock.cancel;
+  // Chrome runs the timers of a hidden tab once per second. `throttle` applies this to the
+  // adapter only. The simulated player continues at full speed.
+  let throttle = false;
+  window.hideTab = hidden => { throttle = hidden; };
+  window.setTimeout = (f, ms) => {
+    const handle = {};
+    handle.task = clock.timer(() => { if (throttle) handle.task = clock.timer(f, 1000 - clock.now() % 1000); else f(); }, ms);
+    return handle;
+  };
+  window.setInterval = (f, ms) => {
+    let second = -1;
+    return {task: clock.timer(() => {
+      const now = Math.floor(clock.now() / 1000);
+      if (throttle && now === second) return;
+      second = now;
+      f();
+    }, ms, ms)};
+  };
+  window.clearTimeout = window.clearInterval = handle => { if (handle?.task) clock.cancel(handle.task); };
+  const setTimeout = clock.timer, setInterval = (f, ms) => clock.timer(f, ms, ms), clearInterval = clock.cancel;
   window.advance = clock.advance;
-  let open, background, maps = 0, publish;
+  let open, background, publish;
+  const maps = []; // The page publishes the maps of all videos that it has loaded.
   document.addEventListener('coplay-maps-request', () => publish?.());
   window.createSim = options => {
     open?.player?.close();
@@ -52,10 +70,12 @@ export function installSim(clock, skew = 0) {
     const opening = breaks.find(b => b.at === 0);
     const duration = () => o.inserted ? Math.max(full + (opening ? opening.listed[0] : 0), Math.min(high, end())) : end();
     if (o.inserted) {
-      const id = ++maps, lengths = performance.now() + (o.lengthsAfter ?? 0);
-      publish = () => document.dispatchEvent(new CustomEvent('coplay-maps', {detail: JSON.stringify([{id, duration: full,
+      const lengths = performance.now() + (o.lengthsAfter ?? 0);
+      maps.push(() => ({id: map.id, duration: full,
         // Observed live: Peacock can omit a listed ad.
-        breaks: breaks.map(({base, listed}) => ({at: base, ...(performance.now() >= lengths && {ads: listed})}))}])}));
+        breaks: breaks.map(({base, listed}) => ({at: base, ...(performance.now() >= lengths && {ads: listed})}))}));
+      const map = {id: maps.length};
+      publish = () => document.dispatchEvent(new CustomEvent('coplay-maps', {detail: JSON.stringify(maps.map(map => map()))}));
       publish();
       if (o.lengthsAfter) setTimeout(publish, o.lengthsAfter);
     } else publish = undefined;
@@ -69,7 +89,7 @@ export function installSim(clock, skew = 0) {
         const b = !ad && breaks.find(b => b.inserted && to > b.raw - .92 && to < b.raw + b.length - .001);
         if (b) to = b.raw + b.length + (direct ? .5 : 0);
         // Observed live: a seek beyond the current duration lands a few seconds early.
-        if (!direct && to > duration() + .001 && to < end()) to = Math.max(to - 4.6, ...breaks.filter(b => b.inserted && b.raw < to).map(b => b.raw + b.length));
+        if (!direct && !ad && to > duration() + .001 && to < end()) to = Math.max(to - 4.6, ...breaks.filter(b => b.inserted && b.raw < to).map(b => b.raw + b.length));
       }
       t = Math.min(Math.max(0, to), direct ? duration() : end()); ended = false;
       const me = ++seq; seeking = me;
@@ -92,8 +112,9 @@ export function installSim(clock, skew = 0) {
     def('readyState', () => seeking ? 1 : readyState); def('duration', duration);
     v.play = async () => { guard('play'); if (paused) { paused = false; fire('play'); if (ad?.hidden) setTimeout(() => enter(ad.b), 60); } };
     v.pause = () => { guard('pause'); if (!paused) { paused = true; fire('pause'); } };
-    let s, dragging = false, chosen;
+    let s, dragging = false, chosen, disposed = false;
     function slider(value) {
+      if (disposed) return;
       s?.remove();
       s = document.createElement('input');
       s.type = 'range'; s.dataset.testid = 'scrubber-bar'; s.min = 0; s.max = o.max; s.value = value;
@@ -109,7 +130,8 @@ export function installSim(clock, skew = 0) {
       wrong = 0;
       if (ad) { ad = null; landing = undefined; } // Not recorded: assume that a seek before the countdown cancels the ad.
       const from = content(t);
-      const b = breaks.find(b => !b.watched && b.at <= c && b.at >= from - .01);
+      // Observed live: a seek across several breaks plays only the last one.
+      const crossed = breaks.filter(b => !b.watched && b.at <= c && b.at >= from - .01), b = o.inserted ? crossed.at(-1) : crossed[0];
       if (b && o.inserted) insert(b);
       if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: performance.now()}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }
@@ -128,6 +150,7 @@ export function installSim(clock, skew = 0) {
     // continues while the ad is stalled.
     const remaining = b => o.inserted ? Math.max(0, Math.ceil(b.length - (ad?.shown ?? 0))) : 'Ad';
     function enter(b) {
+      if (disposed) return;
       if (o.inserted) insert(b);
       ad = {b, n: 0, since: performance.now()};
       s.remove();
@@ -136,7 +159,7 @@ export function installSim(clock, skew = 0) {
     function leave() {
       const b = ad.b; b.watched = true; ad = null;
       document.querySelector('#cd').innerHTML = '';
-      const more = landing !== undefined && breaks.find(x => !x.watched && x.at > b.at && x.at <= landing);
+      const more = !o.inserted && landing !== undefined && breaks.find(x => !x.watched && x.at > b.at && x.at <= landing);
       if (o.errorAfterAd) { setTimeout(() => { if (o.errorAfterAd === 'remove') v.remove(); }, 50); gone = true; return; }
       if (more) { setTimeout(() => { enter(more); move(more.raw + .01); }, o.flicker || 100); return; }
       const fresh = () => { slider(0); setTimeout(() => { wrong = o.wrong; if (!dragging) s.value = shown(); }, o.zero); };
@@ -183,13 +206,13 @@ export function installSim(clock, skew = 0) {
     const trusted = type => Object.assign(new Event(type, {bubbles: true}), {fake: true});
     return {
       inserted: o.inserted, v, log, violations, breaks, raw, content: () => content(t), time: () => t,
-      silent: () => !ad && breaks.some(b => t > b.raw + .05 && t < b.raw + b.length - .05),
+      silent: () => !ad && breaks.some(b => b.inserted && t > b.raw + .05 && t < b.raw + b.length - .05),
       buffer(ms) {
         readyState = 2;
         fire('waiting');
         setTimeout(() => { readyState = 4; fire('canplay'); }, ms);
       },
-      dispose() { clearInterval(playback); clearInterval(display); v.remove(); },
+      dispose() { disposed = true; clearInterval(playback); clearInterval(display); v.remove(); },
       // Plays the watched breaks before the adapter attaches.
       async history() {
         const watched = breaks.filter(b => b.watched), was = paused;
@@ -211,7 +234,8 @@ export function installSim(clock, skew = 0) {
       rerender: () => slider(s.value),
       swap: () => { const n = document.createElement('video'); n.id = v.id; v.replaceWith(n); return n; },
       user: {
-        play: () => as('user', () => { void v.play(); }), pause: () => as('user', () => v.pause()),
+        play: () => as('user', () => { document.body.dispatchEvent(trusted('mouseup')); void v.play(); }),
+        pause: () => as('user', () => { document.body.dispatchEvent(trusted('mouseup')); v.pause(); }),
         pick: c => as('user', () => { // A click on the slider produces trusted events.
           s.dispatchEvent(trusted('mousedown')); s.value = c; s.dispatchEvent(trusted('input')); s.dispatchEvent(trusted('mouseup')); }),
         jump: d => as('user', () => { // A keyboard shortcut or ±10 s button produces no slider event, then an exact slider value.

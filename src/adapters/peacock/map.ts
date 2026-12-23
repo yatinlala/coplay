@@ -98,6 +98,23 @@ export class Timeline {
     return !!best;
   }
 
+  // Marks the break at `raw` as not played, unless a countdown confirmed it. Peacock does
+  // not play a break if a seek reaches its start from a later position.
+  cancel(raw: number) {
+    let offset = 0;
+    for (const b of this.breaks) {
+      if (!b.earlier) continue;
+      const start = b.at + offset, end = start + (b.length ?? 0);
+      offset += b.length ?? 0;
+      if (raw < start - 0.06 || raw >= end) continue;
+      if (b.confirmed) return false;
+      b.earlier = undefined;
+      this.delay();
+      return true;
+    }
+    return false;
+  }
+
   // Compares the current break with the countdown, which shows the seconds until the end
   // of the whole break. Peacock can omit a listed ad, so the length is corrected to the
   // ads that match. The countdown continues while an ad is stalled, so only the first
@@ -146,8 +163,21 @@ export class Timeline {
       if (stopped.length) this.play(stopped);
       return 'break';
     }
+    // Without a countdown, a break may not have played at all.
+    if (open.some(b => this.without(b, lands))) return 'content';
     if (this.fit(played.slice(-2), lands)) return 'content';
     this.landed = undefined;
+  }
+
+  // Marks a break as not played if the position then matches.
+  private without(b: Break, matches: () => boolean) {
+    const {earlier} = b;
+    b.earlier = undefined;
+    this.delay();
+    if (matches()) return true;
+    b.earlier = earlier;
+    this.delay();
+    return false;
   }
 
   // Tries combinations of possible lengths until one matches, and otherwise restores them.
@@ -183,10 +213,11 @@ export class Timeline {
   }
 
   // Returns the closest position at which the video can stop. A position immediately before
-  // an unplayed break cannot be distinguished from the start of its ad.
+  // or after the start of an unplayed break cannot be distinguished from its ad.
   reachable(position: number) {
     for (const {at, earlier} of this.breaks) {
       const before = at - position;
+      if (!earlier && before <= 0 && before > -0.12) return at + 0.12;
       if (before <= 0 || before >= (earlier ? guard + 0.03 : 0.1)) continue;
       if (!earlier) return Math.max(0, at - 0.1);
       return before < guard / 2 ? at + 0.03 : Math.max(0, at - guard - 0.03);
@@ -199,7 +230,7 @@ export class Timeline {
   // side. An unplayed break is crossed by the scrubber so that Peacock plays it.
   scrubber(position: number) {
     const aim = this.reachable(position), second = Math.floor(aim);
-    const between = this.breaks.some(b => b.at <= aim && b.at > second + (b.earlier ? guard - 0.05 : 0));
+    const between = this.breaks.some(b => b.at <= aim && b.at > second + (b.earlier ? guard - 0.05 : -0.1));
     return between ? second + 1 : second;
   }
 }

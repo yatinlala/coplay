@@ -8,7 +8,7 @@ import { installSim } from './peacock-sim.js';
 import { model } from './sim/model.js';
 import { network } from './sim/network.js';
 import { run } from './sim/world.js';
-import { scenario, shrink } from './sim/scenario.js';
+import { adMap, scenario, shrink } from './sim/scenario.js';
 
 test('reducing a failure preserves the failed property and the original event times', async () => {
   const events = scenario(1).events;
@@ -18,13 +18,15 @@ test('reducing a failure preserves the failed property and the original event ti
 });
 
 test.use({launchOptions: {executablePath}});
-async function harness(page) {
+// Controls used by the simulated user are not trusted events, so `trusted` accepts the
+// events that the fixture marks.
+async function harness(page, trusted = false) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<body></body>'}));
   await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
   await page.evaluate(data => { Object.assign(window, data); }, {
-    bundle: await readFile('build/extension/content.js', 'utf8'), fixture: installSim.toString(),
+    bundle: (await readFile('build/extension/content.js', 'utf8')).replace(/(\w+)\.isTrusted/g, trusted ? '($1.fake||$1.isTrusted)' : '$&'), fixture: installSim.toString(),
     manifest: JSON.parse(await readFile('build/extension/manifest.json', 'utf8')),
   });
   await page.addScriptTag({content: `${scheduler}\n${network}\n${model}`});
@@ -93,6 +95,30 @@ test(`two packaged sessions (${name}): deterministic replay, safety and recovery
       throw Error(`${result.failure} ${revision} SIM_SEED=${seed} SIM_COUNT=1 npm run sim\n${JSON.stringify(reduced)}\n${JSON.stringify(await execute(reduced))}`);
     }
     if (seed === first) expect(await execute(input)).toEqual(result);
+  }
+});
+
+test('ad map: different breaks, controls near breaks, replaced players and late or wrong maps', async ({page}) => {
+  const first = Number(process.env.SIM_SEED ?? 0), count = Number(process.env.SIM_COUNT ?? 8);
+  test.setTimeout(60000 + count * 5000);
+  const execute = await harness(page, true);
+  for (const input of [
+    // Seed 8: Two commands arrived together, and the second one paused the ad that the first seek
+    // had just reached.
+    {"assist": true, "players": [{"inserted": true, "at": 20, "seekMs": 211, "zero": 276, "breaks": [{"at": 32, "length": 9.009, "ads": 2, "listed": [6.006, 3.003]}], "lengthsAfter": 15000, "hideAfter": 2, "late": 286, "countdownLead": 496}, {"inserted": true, "at": 15, "seekMs": 185, "zero": 205, "breaks": [{"at": 32, "length": 10.01, "ads": 1, "listed": [10.01]}], "hideAfter": 4, "late": 772}], "latency": 112, "skew": 27695, "events": [{"at": 5000, "side": "host", "action": "play"}, {"at": 14878, "side": "guest", "action": "jump", "by": 10}]},
+    // Seed 161: The guest was paused 0.05 s before a break and assumed that the ad had started.
+    {"assist": true, "players": [{"inserted": true, "at": 20, "seekMs": 99, "zero": 454, "breaks": [{"at": 24.77, "length": 35.035, "ads": 3, "listed": [10.01, 15.015, 10.01]}], "late": 226}, {"inserted": true, "at": 20, "seekMs": 188, "zero": 343, "breaks": [{"at": 24.77, "length": 10.01, "ads": 1, "listed": [10.01]}], "lengthsAfter": 1000, "late": 566, "countdownLead": 622, "lag": 79}], "latency": 24, "skew": 12443, "events": [{"at": 5000, "side": "host", "action": "play"}, {"at": 9991, "side": "host", "action": "pause"}]},
+    // Seed 153: The end of an earlier seek was mistaken for the end of a delayed scrubber seek.
+    {"assist": true, "players": [{"inserted": true, "at": 20, "seekMs": 100, "zero": 342, "breaks": [{"at": 30.29, "length": 10.01, "ads": 1, "listed": [15.015, 10.01]}, {"at": 58, "length": 16.016, "ads": 2, "listed": [10.01, 6.006]}], "lag": 74}, {"inserted": true, "at": 20, "seekMs": 191, "zero": 184, "breaks": [{"at": 30.29, "length": 10.01, "ads": 1, "listed": [10.01]}, {"at": 58, "length": 30.03, "ads": 2, "listed": [15.015, 15.015]}], "hideAfter": 5, "late": 200, "uiLag": 361, "lag": 61}], "latency": 81, "skew": 92345, "events": [{"at": 5000, "side": "guest", "action": "play"}, {"at": 14453, "side": "guest", "action": "jump", "by": -10}, {"at": 54710, "side": "host", "action": "seek", "to": 29}, {"at": 85528, "side": "host", "action": "pause"}]},
+    // Seed 229: The user selected a second that Peacock moves to the end of a played break.
+    {"assist": true, "players": [{"inserted": true, "at": 20, "seekMs": 157, "zero": 596, "breaks": [{"at": 33.85, "length": 15.015, "ads": 1, "listed": [15.015, 15.015]}], "late": 332}, {"inserted": true, "at": 20, "seekMs": 165, "zero": 670, "breaks": [{"at": 33.85, "length": 25.025, "ads": 2, "listed": [15.015, 10.01]}], "uiLag": 205}], "latency": 21, "skew": 6067, "events": [{"at": 5000, "side": "guest", "action": "play"}, {"at": 45753, "side": "guest", "action": "seek", "to": 33}]},
+  ]) {
+    const result = await execute(input);
+    expect(result.failure, JSON.stringify(result)).toBeUndefined();
+  }
+  for (let seed = first; seed < first + count; seed++) {
+    const input = adMap(seed), {failure} = await execute(input);
+    expect(failure, `seed ${seed}: ${JSON.stringify(input)}`).toBeUndefined();
   }
 });
 

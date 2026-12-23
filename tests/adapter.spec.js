@@ -206,7 +206,7 @@ test('a paused seek across a break waits for the user, including with two breaks
   const r = await page.evaluate(async () => {
     const b = await begin({at: 95.3, breaks: [{at: 100, length: 30}, {at: 200, length: 30}]});
     b.sim.user.pick(230); await b.run(5000); const still = b.sim.paused && b.sim.inAd();
-    b.sim.user.play(); await b.run(62000); await b.content(); const landed = b.sim.content();
+    b.sim.user.play(); await b.run(b.sim.inserted ? 31000 : 62000); await b.content(); const landed = b.sim.content();
     return b.end({still, landed});
   });
   clean(r); expect(r.still).toBe(true); expect(r.landed).toBeGreaterThan(229.9); expect(r.landed).toBeLessThan(233);
@@ -425,7 +425,7 @@ test('a break whose ads are missing from the map is not controlled before its co
   }
 });
 
-test('a map with a break that Peacock does not play is discarded', async ({page, mapped}) => {
+test('a listed break that Peacock does not play has no effect on later positions', async ({page, mapped}) => {
   test.skip(!mapped, 'Only the ad map lists breaks.');
   const r = await page.evaluate(async () => {
     trace.length = 0;
@@ -437,10 +437,103 @@ test('a map with a break that Peacock does not play is discarded', async ({page,
     };
     const b = await begin({at: 98, playing: true});
     await b.run(60000);
-    return b.end({discarded: trace.some(line => line.includes('map discarded'))});
+    return b.end({off: b.player.read().position - b.sim.content()});
   });
   expect(r.error).toBeUndefined(); expect(r.bad).toEqual([]); expect(r.violations).toEqual([]);
-  expect(r.discarded).toBe(true);
+  expect(Math.abs(r.off)).toBeLessThan(.1);
+});
+
+test('a speed correction ends when an ad or a seek starts, and none starts during them', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 30}]}), rates = {}, rate = () => b.sim.v.playbackRate;
+    const start = () => { b.player.adjust(1); return rate(); };
+    await b.run(4000);
+    rates.content = start();
+    await b.ad(); await b.run(60);
+    rates.ad = [rate(), start()];
+    await b.content();
+    for (const [name, seek] of Object.entries({coarse: () => b.player.seek(50), fine: () => b.player.seek(b.sim.content() - .5), user: () => b.sim.user.pick(60), button: () => b.sim.user.jump(10)})) {
+      await b.run(2000);
+      const before = start(); seek(); await advance(2);
+      // The adapter without an ad map permits a new correction during a user seek.
+      rates[name] = [before, rate(), ...name === 'coarse' || name === 'fine' ? [start()] : []];
+      await b.content();
+    }
+    await b.run(2000); start(); b.player.pause();
+    rates.pause = [rate(), start()];
+    return b.end({rates});
+  });
+  clean(r);
+  expect(r.rates).toEqual({content: 1.08, ad: [1, 1], coarse: [1.08, 1, 1], fine: [1.08, 1, 1], user: [1.08, 1], button: [1.08, 1], pause: [1, 1]});
+});
+
+test('a short seek across an unwatched break does not bypass its ad', async ({page, mapped}) => {
+  test.skip(!mapped, 'Without an ad map, the break is unknown until it plays.');
+  for (const [at, to] of [[99.7, 100.6], [99.9, 100.8], [99.2, 100.1]]) for (const playing of [false, true]) {
+    const r = await page.evaluate(async ([at, to, playing]) => {
+      const b = await begin({at, breaks: [{at: 100, length: 15}]});
+      b.player.cue(to, playing); await b.run(1000);
+      const phase = b.player.read().phase, watched = b.sim.breaks[0].watched;
+      if (!playing) b.sim.user.play();
+      await b.content();
+      return b.end({phase, watched});
+    }, [at, to, playing]);
+    expect.soft([r.phase, r.watched], `${at} to ${to}`).toEqual(['ad', true]);
+    clean(r, {at: to, within: 2});
+  }
+});
+
+test('an ad whose length arrives after it has started is detected, and later positions are exact', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map contains lengths.');
+  for (const lengthsAfter of [1000, 2500]) for (const how of ['play', 'pick', 'jump', 'seek']) {
+    const r = await page.evaluate(async ([lengthsAfter, how]) => {
+      trace.length = 0;
+      const b = await begin({at: 99.5, playing: true, lengthsAfter, breaks: [{at: 100, length: 30.03}]});
+      if (how === 'pick') b.sim.user.pick(130); else if (how === 'jump') b.sim.user.jump(10); else if (how === 'seek') b.player.seek(130.4);
+      await b.ad(); await b.run(5000); await b.content(); b.player.pause();
+      const intents = b.intents.length;
+      b.player.seek(200.3); await b.content();
+      return b.end({count: intents, discarded: trace.some(line => line.includes('map discarded'))});
+    }, [lengthsAfter, how]);
+    clean(r, {at: 200.3, within: .05});
+    expect.soft([r.count, r.discarded], `${how} ${lengthsAfter}`).toEqual([how === 'pick' || how === 'jump' ? 1 : 0, false]);
+  }
+});
+
+test('a cue for a running party pauses at the target', async ({page}) => {
+  for (const to of [50.9, 20.3]) for (const playing of [false, true]) {
+    const r = await page.evaluate(async ([to, playing]) => {
+      const b = await begin({at: 50.3, playing, breaks: [{at: 100, length: 15}]});
+      b.player.cue(to, true); await b.run(3000);
+      return b.end();
+    }, [to, playing]);
+    clean(r, {at: to, within: .1});
+    expect.soft(r.paused, `${to} ${playing}`).toBe(true); expect.soft(r.intents).toEqual([]);
+  }
+});
+
+test('a user action is reported even if a command follows before its event', async ({page}) => {
+  for (const playing of [false, true]) for (const command of ['pause', 'play', 'cue', 'seek']) {
+    const r = await page.evaluate(async ([playing, command]) => {
+      const b = await begin({at: 50, playing});
+      b.sim.user[playing ? 'pause' : 'play']();
+      if (command === 'cue') b.player.cue(60, true); else void b.player[command](60);
+      await b.run(2000);
+      return b.end();
+    }, [playing, command]);
+    expect.soft(r.intents, `${playing} ${command}`).toEqual([{action: playing ? 'pause' : 'play'}]);
+  }
+});
+
+test('a button press across an ad is reported if it ends shortly after the break', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 91, playing: true, breaks: [{at: 100, length: 15}]});
+    b.sim.user.jump(10); await b.ad(); await b.content(); await b.run(500);
+    return b.end();
+  });
+  clean(r);
+  expect(r.intents.map(i => i.action)).toEqual(['seek']);
+  expect(Math.abs(r.intents[0].position - 101)).toBeLessThan(1);
 });
 
 test('a discarded map produces no further seek intents', async ({page, mapped}) => {
@@ -512,6 +605,144 @@ for (let shard = 0; shard < 4; shard++) test(`random sequences ${shard}`, async 
   }
   if (failures.length) console.log('FAILED', JSON.stringify(failures));
   expect(failures).toEqual([]);
+});
+
+// More breaks, stalls, hidden tabs and positions near the end, for the ad map only.
+for (let shard = 0; shard < 3; shard++) test(`wild sequences ${shard}`, async ({page, mapped}) => {
+  test.skip(!mapped || !process.env.WILD, 'Set WILD=1 to run them. A few sessions still fail.');
+  test.setTimeout(600000);
+  const failures = [], only = process.env.SEED;
+  for (let seed = only ? +only : Number(process.env.FROM ?? 0) + shard; seed < (only ? +only + 1 : Number(process.env.FUZZ ?? 300)); seed += 3) {
+    const r = await page.evaluate(async ([seed, skip]) => {
+      let x = seed * 7919 + 17; const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
+      const of = a => a[Math.floor(rnd() * a.length)];
+      const listed = () => { const ads = Array.from({length: 1 + Math.floor(rnd() * 4)}, () => of([15.015, 30.03, 30.03, 60.06, 5.005])); return ads; };
+      const breaks = [];
+      if (rnd() < .3) breaks.push({at: 0, ads: listed(), watched: true});
+      let at = 60 + rnd() * 40;
+      for (let i = of([1, 2, 3, 4]); i > 0; i--) { breaks.push({at: rnd() < .3 ? Math.round(at) : at, ads: listed(), watched: rnd() < .3}); at += of([8, 25, 60, 120]) + rnd() * 10; }
+      for (const b of breaks) {
+        b.at = Math.round(b.at * 1000) / 1000;
+        b.listed = b.ads; const omit = rnd() < .3 && b.ads.length > 1 ? 1 : 0;
+        const played = b.listed.slice(omit); b.length = played.reduce((a, c) => a + c, 0); b.ads = played.length;
+      }
+      const hidden = rnd() < .3;
+      hideTab(false);
+      const b = await begin({at: 5 + rnd() * 250, playing: rnd() < .5, zero: of([100, 400, 1000]), wrong: of([0, 17]), quiet: rnd() < .4, seekMs: of([70, 150, 380, 1200]), landDelay: of([5, 60]), late: of([0, 300, 900]),
+        uiLag: of([0, 20, 200]), breaks});
+      const notes = [], problems = [];
+      const trace = window.trace ?? []; trace.length = 0;
+      if (b.error) return {problems: [b.error], trace, breaks};
+      hideTab(hidden);
+      let jumped = false, wrongAd = 0, idle = 0, fast = 0;
+      const watch = async ms => { for (let i = 0; i < ms; i += 10) {
+        await b.run(10);
+        const r = b.player.read();
+        wrongAd = r.phase === 'ad' && !b.sim.inAd() ? wrongAd + 1 : 0;
+        idle = r.phase === 'content' && !r.ready && !b.sim.seeking() && b.sim.v.readyState > 2 ? idle + 1 : 0;
+        fast = b.sim.v.playbackRate !== 1 && b.sim.inAd() ? fast + 1 : 0;
+        if (wrongAd === 500) problems.push('ad reported in content at ' + b.sim.content().toFixed(2));
+        if (idle === 500) problems.push('never ready at ' + b.sim.content().toFixed(2));
+        if (fast === (hidden ? 110 : 12)) problems.push('changed speed in an ad');
+      } };
+      const target = () => rnd() < .1 ? 585 + rnd() * 13 : rnd() < .25 ? Math.max(0, of(b.sim.breaks).at + of([0, 0, 1, -1]) + (rnd() - .5) * .4) : rnd() * 420;
+      for (let i = 0; i < 14; i++) {
+        const r = b.player.read(), n = b.intents.length, content = r.phase === 'content' && !b.sim.inAd();
+        const what = of(['play', 'play', 'pause', 'pick', 'pick', 'jump', 'seek', 'cue', 'aplay', 'apause', 'nudge', 'adjust', 'stall', 'wait']);
+        const to = target(), running = rnd() < .5, time = of([10, 60, 200, 1500, 6000, 20000]), some = rnd();
+        if (skip?.includes(i)) continue;
+        let want; const was = b.sim.paused;
+        if (b.sim.v.ended && ['play', 'aplay', 'pause'].includes(what)) continue;
+        if (what === 'play' || what === 'pause') { b.sim.user[what](); if (was === (what === 'play')) want = what; }
+        else if (what === 'pick' && b.sim.slider().isConnected && !b.sim.hidden()) { want = Math.floor(to); b.sim.user.pick(want); }
+        else if (what === 'jump' && content) { want = 'jump'; b.sim.user.jump(10); }
+        else if (what === 'stall') b.sim.buffer(some * 8000);
+        else if (!content) ;
+        else if (what === 'aplay') void b.player.play();
+        else if (what === 'apause') b.player.pause();
+        else if (what === 'seek' || what === 'cue') b.player[what](to, running);
+        else if (what === 'nudge') b.player.seek(Math.min(598, Math.max(0, b.sim.content() + some - .5)));
+        else if (what === 'adjust') b.player.adjust(some - .5);
+        trace.push(`-- ${i} ${what} ${want ?? to.toFixed(3)} in ${r.phase}, really ${b.sim.content().toFixed(2)}${b.sim.inAd() ? ' ad' : ''} ${b.sim.paused ? 'paused' : 'playing'}`);
+        const crossing = b.sim.inAd();
+        await watch(time);
+        if (want === 'jump' && !b.sim.inAd() && b.intents.length === n) await b.content(8000);
+        const got = b.intents.slice(n), seeks = got.filter(i => i.action === 'seek');
+        if (want === 'jump') jumped = !seeks.length;
+        else if (want === undefined || typeof want === 'string') {
+          if (seeks.length && !jumped) problems.push('invented ' + JSON.stringify(seeks));
+          if (seeks.length) jumped = false;
+        }
+        if (want === undefined && got.length > seeks.length) problems.push('invented ' + JSON.stringify(got));
+        if (typeof want === 'number' && !seeks.some(i => Math.abs(i.position - want) < 1)) problems.push('missed pick ' + want);
+        if (typeof want === 'number') jumped = false;
+        if (want === 'jump' && !crossing && !seeks.length && !b.sim.inAd()) problems.push('missed jump');
+        if ((want === 'play' || want === 'pause') && !got.some(i => i.action === want)) problems.push('missed ' + want);
+      }
+      await b.run(8000);
+      if (b.sim.inAd() && b.sim.paused) b.sim.user.play();
+      for (let i = 0; i < 3; i++) if (await b.until(r => r.phase === 'content' && r.ready && !b.sim.inAd(), 400000) === 'TIMEOUT') problems.push('never recovered');
+      await b.run(1100);
+      hideTab(false);
+      if (trace.some(line => line.endsWith('map discarded'))) problems.push('map discarded');
+      problems.push(...b.bad, ...b.sim.violations);
+      return {problems, notes, trace, hidden, breaks};
+    }, [seed, process.env.SKIP?.split(',').map(Number)]);
+    if (r.problems.length) failures.push({seed, problems: [...new Set(r.problems)].slice(0, 4)}), process.env.SHOW && console.log(JSON.stringify(r.breaks), r.hidden ? 'hidden' : '', '\n' + r.trace.join('\n'));
+  }
+  if (failures.length) console.log('FAILED ' + failures.length + '\n' + failures.slice(0, 60).map(f => JSON.stringify(f)).join('\n'));
+  expect(failures.length).toBe(0);
+});
+
+test('a seek back to the start of a break that has not played is not mistaken for its ad', async ({page, mapped}) => {
+  test.skip(!mapped, 'Without an ad map, the start of a break cannot be distinguished from its ad.');
+  // Resuming or seeking past a break leaves it unplayed. Peacock does not play it if a
+  // seek arrives from a later position.
+  for (const [how, to] of [['cue', 150.02], ['cue', 150.09], ['cue', 150], ['pick', 150]]) for (const from of [155, 230]) {
+    const r = await page.evaluate(async ([how, to, from]) => {
+      const b = await begin({at: from, playing: true, breaks: [{at: 150, length: 60.06}]});
+      if (how === 'pick') b.sim.user.pick(to); else { b.player.cue(to, true); await b.content(9000); void b.player.play(); }
+      const took = await b.content(9000);
+      await b.run(3000);
+      return b.end({took, off: b.player.read().position - b.sim.content()});
+    }, [how, to, from]);
+    await test.step(`${how} ${to} from ${from}`, () => {
+      expect.soft(r.took, `${how} ${to} from ${from}`).not.toBe('TIMEOUT');
+      expect.soft(Math.abs(r.off), `${how} ${to} from ${from}: ${r.off}`).toBeLessThan(.1);
+      expect.soft(r.state.phase).toBe('content');
+      expect.soft(r.violations).toEqual([]);
+    });
+  }
+});
+
+test('a button press during a commanded seek is not mistaken for an omitted ad', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map lists ads.');
+  // 10 s is within 0.01 s of two ads of 5.005 s.
+  for (const ads of [[30.03, 5.005, 5.005], [30.03, 15.015, 5.005, 10.01]]) for (const by of [10, -10]) for (const gap of [20, 60, 100, 140]) {
+    const r = await page.evaluate(async ([ads, by, gap]) => {
+      const length = by > 0 ? ads[0] : ads.reduce((sum, ad) => sum + ad, 0);
+      const b = await begin({at: 250, seekMs: 300, breaks: [{at: 68, length: 30.03, listed: [30.03, 30.03], watched: true}, {at: 100, length, listed: ads, watched: true}]});
+      b.player.seek(356.177); await advance(gap);
+      b.sim.user.jump(by); await b.run(3000); await b.content();
+      return b.end({off: b.player.read().position - b.sim.content()});
+    }, [ads, by, gap]);
+    await test.step(`${ads} by ${by} after ${gap} ms`, () => {
+      expect.soft(Math.abs(r.off), `${ads} by ${by} after ${gap} ms: ${r.off}`).toBeLessThan(.1);
+      expect.soft(r.intents.map(i => i.action), `${ads} by ${by} after ${gap} ms`).toEqual(['seek']);
+    });
+  }
+});
+
+test('the end of the video is not reported as a pause by a later command', async ({page}) => {
+  const r = await page.evaluate(async () => {
+    const b = await begin({at: 596, playing: true});
+    await b.run(6000);
+    b.player.seek(100.4); await b.content();
+    void b.player.play(); await b.run(1000);
+    b.player.pause(); await b.run(500);
+    return b.end();
+  });
+  expect(r.intents).toEqual([]);
 });
 
 test('small automatic jumps by the player are neither controls nor ads', async ({page}) => {

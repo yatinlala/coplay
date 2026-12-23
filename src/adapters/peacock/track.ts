@@ -10,6 +10,7 @@ let source = '';
 let used = -1; // the map of the previous video
 let timeline: Timeline | undefined;
 let stream: object | null = null;
+let sought = -1; // the raw destination of the last seek
 let unexplained = -1; // the time since which the player has contradicted the map
 
 function valid(map: any): map is AdMap {
@@ -40,10 +41,11 @@ function follow() {
   if (next !== video || (next?.currentSrc ?? '') !== source) {
     if (timeline) used = timeline.id;
     timeline = undefined;
+    if (next !== video) next?.addEventListener('seeking', () => { sought = next.currentTime; });
     video = next;
     source = next?.currentSrc ?? '';
     stream = next && {};
-    unexplained = -1;
+    unexplained = sought = -1;
   }
   if (!video) return;
   if (!timeline) {
@@ -59,7 +61,9 @@ function follow() {
     if (timeline.enter(video.currentTime, true) && (seconds === undefined || timeline.confirm(video.currentTime, seconds))) unexplained = -1;
     else contradict();
   } else {
-    if (slider()) timeline.enter(video.currentTime, false, video.paused);
+    // Only a seek stops at an ad slightly before its start. Playback that is paused at the
+    // same position has not reached the ad.
+    if (slider()) timeline.enter(video.currentTime, false, video.paused && Math.abs(video.currentTime - sought) < 0.01);
     // Peacock removes the scrubber during an ad, so a listed break that plays with a
     // scrubber and without a countdown is content.
     if (slider() && !video.paused && timeline.locate(video.currentTime).ad) contradict();

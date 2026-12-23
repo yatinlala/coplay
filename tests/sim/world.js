@@ -54,11 +54,13 @@ export async function run(input) {
         case 'replace': {
           retired.push({sim, calls: sim.log.length});
           sim.dispose();
-          side.sim = frame.contentWindow.createSim({at: sim.content(), playing: true, inserted: side.inserted});
+          side.sim = frame.contentWindow.createSim({at: Math.max(0, sim.content() + (e.by ?? 0)), playing: true, inserted: side.inserted, breaks: e.breaks ?? []});
           break;
         }
         case 'buffer': sim.buffer(e.ms); break;
-        case 'seek': intents.push(e); sim.user.pick(e.to); break;
+        // Peacock removes the scrubber during an ad.
+        case 'seek': if (sim.slider().isConnected) { intents.push(e); sim.user.pick(e.to); } break;
+        case 'jump': if (sim.slider().isConnected) { intents.push(e); sim.user.jump(e.by); } break;
         case 'play': case 'pause':
           if (sim.paused === (e.action === 'play')) intents.push(e);
           sim.user[e.action]();
@@ -66,11 +68,21 @@ export async function run(input) {
         default: throw Error('Unknown action ' + e.action);
       }
     }, e.at);
-    const natural = input.events.some(e => e.action === 'play') && input.players.some(p => p.breaks?.length);
+    const natural = !input.assist && input.events.some(e => e.action === 'play') && input.players.some(p => p.breaks?.length);
     const quiet = Math.max(0, ...input.events.map(e => e.at + (e.ms ?? 0)));
+    // Allow for the time to play every break and the content between them.
+    const breaks = input.assist ? [...input.players, ...input.events].flatMap(p => p.breaks ?? []) : [];
+    const ads = breaks.reduce((sum, b) => sum + b.length * 1000 + 5000, 0) + Math.max(0, ...breaks.map(b => b.at * 1000));
     let stable = 0, previous;
-    while (time() < quiet + 60000) {
+    while (time() < quiet + 60000 + ads) {
       await clock.advance(250);
+      if (input.assist && time() > quiet) for (const side of sides) {
+        side.held = side.sim.inAd() && side.sim.paused ? (side.held ?? 0) + 250 : 0;
+        if (side.held < 3000) continue;
+        side.held = 0;
+        intents.push({at: time(), side: side.name, action: 'play'});
+        side.sim.user.play();
+      }
       const states = await Promise.all(sides.map(s => s.send('inspect')));
       const positions = sides.map(s => s.sim.content());
       history.push([time(), ...states.map(s => s.sync), ...positions]);
@@ -87,14 +99,16 @@ export async function run(input) {
       const advancing = !previous || positions.every((pos,i) =>
         Math.abs(pos - previous[i] - (mode === 'playing' ? .25 : 0)) < .05);
       previous = positions;
-      const finished = !natural || sides.every(s => s.sim.breaks.every(b => b.watched));
+      // With several breaks, continue until no break remains ahead of either player.
+      const finished = input.assist ? mode === 'paused' || sides.every(s => s.sim.breaks.every(b => b.watched || b.at < s.sim.content()))
+        : !natural || sides.every(s => s.sim.breaks.every(b => b.watched));
       stable = time() > quiet && finished && aligned && advancing ? stable + 250 : 0;
       if (stable >= 5000) break;
     }
     if (natural && sides.some(s => s.sim.breaks.some(b => !b.watched))) return fail('L3:missed break');
     if (stable < 5000) return fail('L1:convergence');
 
-    const {expected, target} = input.ordered ? model(intents, input.latency) : input;
+    const {expected, target} = input.ordered ? model(intents, input.latency) : input.assist ? {expected: model(intents, input.latency).expected} : input;
     if (natural && history.at(-1)[1] !== 'playing') return fail('L3:resume');
     if (expected && history.at(-1)[1] !== expected) return fail('L2:mode');
     if (target !== undefined && sides.some(s => Math.abs(s.sim.content() - target) >= .25)) return fail('L2:seek');
@@ -103,7 +117,9 @@ export async function run(input) {
     const counts = sides.map(s => s.sim.log.length);
     await clock.advance(3000);
     if (sides.some((s,i) => s.sim.log.length !== counts[i])) return fail('S8:late control');
-    if (clock.pending() !== baseline) return fail('L8:timer leak');
+    // The timers that publish late ad lengths were pending at the start.
+    const published = input.players.filter(p => p.lengthsAfter <= time()).length;
+    if (clock.pending() !== baseline - published) return fail('L8:timer leak');
     return {history, calls: sides.map(s => s.sim.log)};
   } finally {
     port1.close(); port2.close();

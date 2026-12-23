@@ -114,7 +114,9 @@ The browser tests require Chromium, OpenSSL, and FFmpeg with libvpx and libopus:
   scripted player that reproduces behavior recorded on live Peacock. It runs once with
   Peacock's ad map (`--project=mapped`) and once without it (`--project=default`).
   `FUZZ=12000` runs the random sessions with seeds below 12,000, and `FROM=4000` skips the
-  first 4,000. `SEED=n SHOW=1` replays one session and prints its trace. See [the player
+  first 4,000. `SEED=n SHOW=1` replays one session and prints its trace. `WILD=1`
+  adds longer sessions with several breaks, stalls and hidden tabs, of which a few still fail.
+  See [the player
   observations](docs/peacock.md). Reproduce newly observed Peacock behavior in the
   simulator before you fix it.
 - `tests/party.spec.js` and `tests/pair.spec.js` run two packaged extensions with

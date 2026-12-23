@@ -40,13 +40,23 @@ test('a position near an unplayed break is not mistaken for its ad', () => {
   assert.ok(!timeline.enter(424.49, false));
   assert.ok(!timeline.enter(420, true));
   assert.ok(!timeline.locate(424.6).ad);
+  // A seek can also bypass the break and land shortly after it.
+  assert.ok(!timeline.enter(425, false));
+  // Playback is checked every 50 ms.
+  assert.ok(timeline.enter(424.56, false));
+  assert.ok(!timeline.locate(424.4).ad && timeline.locate(424.46).ad);
 });
 
-test('an ad with an unknown length is not entered until its length is available', () => {
+test('an ad with an unknown length is detected, but not marked as played until its length is available', () => {
   const timeline = new Timeline({...map, breaks: map.breaks.map(({at}) => ({at}))});
   assert.ok(!timeline.enter(424.6, true));
+  assert.ok(!timeline.enter(424, true));
+  assert.ok(!timeline.enter(424.55, false));
+  assert.equal(timeline.land(430, 424.507), 'break');
+  near(timeline.offset(500), 0); // The break is not marked as played.
   timeline.update(map);
   assert.ok(timeline.enter(424.6, true));
+  assert.ok(timeline.unplayed(991, 991.2), 'the update does not move the later breaks');
   timeline.update({...map, breaks: [{at: 424.507, ads: [15]}]});
   near(timeline.offset(500), 60.06);
 });
@@ -57,6 +67,9 @@ test('an ad that Peacock omits is detected by the countdown', () => {
   assert.ok(timeline.enter(498.512, true));
   assert.ok(timeline.confirm(498.512, 61));
   assert.ok(!timeline.locate(559.4).ad);
+  near(timeline.offset(500), 60.06);
+  // The countdown continues during a stall, so a later reading does not change the length.
+  assert.ok(timeline.confirm(510, 20));
   near(timeline.offset(500), 60.06);
   // The next break was complete. The countdown showed 91 before the break started.
   const complete = new Timeline({id: 1, duration: 1288.621, breaks: [{at, ads: [90.09]}, {at: 738.863, ads: [60.06, 15.015, 15.015]}]});
@@ -70,6 +83,7 @@ test('an ad that Peacock omits is detected by the countdown', () => {
   const wrong = new Timeline({id: 1, duration: 600, breaks: [{at: 100, ads: [47]}]});
   wrong.enter(100, true);
   assert.ok(!wrong.confirm(100, 30), 'no combination of ads matches');
+  assert.ok(!wrong.confirm(100, 44), 'no combination of ads matches');
 });
 
 test('an omitted ad delays the later breaks', () => {
@@ -95,6 +109,44 @@ test('an exact seek to just before an unplayed break is not mistaken for its ad'
   // A seek to exactly the start of a break stops at the ad.
   const exact = new Timeline({id: 1, duration: 600, breaks: [{at: 150, ads: [30.03]}]});
   assert.equal(exact.land(150, 150.01 - 0.001), 'break');
+  // A countdown is conclusive even at the position of an exact seek.
+  const late = new Timeline({id: 1, duration: 600, breaks: [{at: 195.045, ads: [30.03]}]});
+  assert.equal(late.land(195, 195), 'content');
+  assert.ok(late.enter(195, true));
+});
+
+test('a seek that stops up to 0.1 s from the start of an unplayed break is its ad', () => {
+  const create = at => new Timeline({id: 1, duration: 600, breaks: [{at, ads: [30.03]}]});
+  assert.equal(create(194.95).land(195, 194.96), 'break');
+  assert.equal(create(194.95).land(200, 194.91), 'break');
+  const timeline = create(194.95);
+  assert.equal(timeline.land(200, 195.03), undefined);
+  assert.ok(timeline.enter(195.03, false, true));
+});
+
+test('a seek to just before a played break lands at its end', () => {
+  const timeline = new Timeline({id: 1, duration: 600, breaks: [{at: 100.5, ads: [30.03]}]});
+  timeline.enter(100.5, true);
+  assert.equal(timeline.land(100, 130.53), 'content');
+  assert.equal(timeline.land(99, 99), 'content');
+});
+
+test('a break stays where it played when an earlier break plays later', () => {
+  const timeline = new Timeline({id: 1, duration: 600, breaks: [{at: 100, ads: [30.03, 15.015]}, {at: 300, ads: [30.03]}, {at: 500, ads: [15.015]}]});
+  assert.ok(timeline.enter(300, true));
+  assert.ok(timeline.enter(100, true));
+  assert.ok(timeline.confirm(100, 30));
+  assert.ok(timeline.enter(330.05, true), 'the break plays again');
+  assert.ok(timeline.locate(330.05).ad && timeline.locate(360).ad && !timeline.locate(360.1).ad);
+  assert.ok(timeline.unplayed(515, 515.1), 'the omitted ad delays the break that has not played');
+});
+
+test('only a jump from just before a played break to its end is automatic', () => {
+  const timeline = new Timeline(map);
+  timeline.enter(424.507, true);
+  const start = 424.507, end = start + 60.06;
+  for (const [from, to] of [[start - 0.02, end + 1], [start - 1, end], [start + 0.05, end + 1]]) assert.ok(timeline.skipped(from, to), `${from} to ${to}`);
+  for (const [from, to] of [[start - 10, end + 0.5], [start - 1, end + 9], [end + 10, end + 1], [start - 1, end - 3], [990, 1052]]) assert.ok(!timeline.skipped(from, to), `${from} to ${to}`);
 });
 
 test('a scrubber seek corrects an omitted ad that had no countdown', () => {
@@ -119,6 +171,35 @@ test('a scrubber seek corrects an omitted ad that had no countdown', () => {
   timeline = create();
   assert.equal(timeline.land(200, 240.4), undefined);
   near(timeline.offset(143), 45.045);
+  timeline.land(143, 173.03);
+  assert.equal(timeline.land(200, 240.4), undefined);
+  near(timeline.offset(143), 30.03);
+  assert.ok(timeline.unplayed(315.4, 315.42));
+});
+
+test('a scrubber seek corrects a break without a confirmed length first', () => {
+  const timeline = new Timeline({id: 1, duration: 600, breaks: [{at: 100, ads: [30.03, 15.015]}, {at: 300, ads: [15.015, 60.06]}]});
+  timeline.enter(100, false);
+  timeline.enter(345.045, true);
+  assert.ok(timeline.confirm(345.045, 76));
+  assert.equal(timeline.land(400, 505.105), 'content');
+  near(timeline.offset(200), 30.03);
+  // A stalled countdown can confirm a wrong length, which a later seek also corrects.
+  assert.equal(timeline.land(400, 490.09), 'content');
+  near(timeline.offset(400), 90.09);
+});
+
+test('a break that was assumed without a countdown and did not play is corrected by the next seek', () => {
+  const timeline = new Timeline({id: 1, duration: 600, breaks: [{at: 80, ads: [15.015, 30.03]}]});
+  assert.ok(timeline.enter(80, false));
+  assert.equal(timeline.land(336, 336), 'content');
+  near(timeline.offset(336), 0);
+  assert.ok(timeline.enter(80, false));
+  assert.ok(timeline.cancel(82));
+  assert.ok(!timeline.locate(82).ad);
+  // A countdown proves that the break played.
+  assert.ok(timeline.enter(80, true) && timeline.confirm(80, 45));
+  assert.ok(!timeline.cancel(82));
 });
 
 // Every combination of played breaks, with positions around each of them.
@@ -128,13 +209,15 @@ for (const at of [424.507, 991.199, 1234.108, 150, 150.98, 150.7, 150.1]) {
     for (let played = 0; played < 8; played++) {
       const timeline = new Timeline({id: 1, duration: 2000, breaks});
       breaks.forEach((b, i) => { if (played >> i & 1) assert.ok(timeline.enter(b.at + timeline.offset(b.at - 0.001), true)); });
-      for (let position = at - 3; position < at + 3; position += 0.01) {
+      const positions = Array.from({length: 600}, (_, i) => at - 3 + i / 100);
+      for (const position of [...positions, at]) {
         const aim = timeline.reachable(position), second = timeline.scrubber(position), current = !!(played & 2);
         const context = `position ${position}, played ${played}, aim ${aim}, scrubber ${second}`;
         assert.ok(Math.abs(aim - position) <= 0.5, context);
         assert.ok(Math.abs(second - aim) <= 1, context);
         const {position: found, ad} = timeline.locate(aim + timeline.offset(aim));
         assert.ok(!ad && Math.abs(found - aim) < 0.001, context);
+        assert.ok(aim >= at || aim < at - (current ? 0.92 : 0.06), context);
         // The scrubber and the target are on the same side of the break. Peacock moves
         // a position up to 0.92 s before a played break to its end.
         const after = second >= at - (current ? 0.92 : 0);

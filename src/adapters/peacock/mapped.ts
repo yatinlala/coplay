@@ -9,12 +9,14 @@ const speedup = 0.08;
 
 // `coarse` uses the scrubber, which loads any position but only in whole seconds.
 // `fine` sets the raw time, which hangs unless that position is already buffered.
-type Goal = {kind: 'coarse' | 'fine' | 'user'; target: number; at: number; tries: number; pause?: boolean; waiting?: number; second?: number};
+// `began` is set once the video has started to seek.
+type Goal = {kind: 'coarse' | 'fine' | 'user'; target: number; at: number; tries: number; pause?: boolean; waiting?: number; second?: number; began?: boolean};
 // `landing` is the position that Peacock seeks to after the ad. `report` is set if the
 // user started a seek whose target becomes known only at that point. `pressed` is set if
 // a recent key or button press may have started such a seek. `acted` is set by a press
-// after the break, when the scrubber may still be missing.
-type Ad = {acted?: boolean; second?: number; entry: number; landing?: number; report?: boolean; pressed: boolean; over?: number; stuck: number; raw: number};
+// after the break, when the scrubber may still be missing. `shown` is the time since which
+// the video has advanced with a visible scrubber.
+type Ad = {acted?: boolean; shown?: number; second?: number; entry: number; landing?: number; report?: boolean; pressed: boolean; over?: number; stuck: number; raw: number};
 
 // Controls a player whose ad breaks are known, so that positions are calculated instead
 // of measured.
@@ -122,6 +124,8 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       return coarse(target, false, tries + 1);
     }
     if (kind === 'coarse') {
+      // An earlier seek ended. Peacock can start a scrubber seek with a delay.
+      if (!goal.began) return;
       if (pause) setPlaying(false);
       if (Math.abs(at - target) > 6) {
         note('unexpected position (expected, actual)', target, at);
@@ -165,6 +169,13 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       if (now() - ad.over > (landed ? 250 : 2500)) leaveAd();
     }
     if (ad) {
+      // An ad removes the scrubber. If it remains while the video plays, the break did not
+      // play. The countdown can appear up to 0.9 s after a seek.
+      if (!contentSlider() || video.paused || video.seeking || video.currentTime === ad.raw) ad.shown = undefined;
+      else if (now() - (ad.shown ??= now()) > 2000 && timeline.cancel(video.currentTime)) {
+        note('no ad (raw)', video.currentTime);
+        return leaveAd();
+      }
       // Without a countdown, the video must advance within the break. Otherwise Peacock
       // displays an error or the map is wrong.
       if (video.paused || countdown() || (timeline.locate(video.currentTime).ad && video.currentTime !== ad.raw)) ad.stuck = now();
@@ -181,11 +192,18 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     if (!current()) return;
     const raw = video.currentTime, from = before;
     before = raw;
+    if (goal) goal.began = true;
     const chosen = picked && now() - picked.at < 1500 ? picked.position : undefined;
     note('seeking (raw, from, goal)', raw, from, goal?.target);
     // The seek stops at an unplayed break, possibly before the countdown appears.
     const second = chosen ?? (ad && !inAd() ? ad.second : goal?.second);
     const landing = second === undefined ? undefined : timeline.land(second, raw);
+    // The user can start another seek before this one is complete. Ad lengths are multiples
+    // of 5.005 s, so a 10 s button press can resemble an omitted ad.
+    if (landing === 'content') {
+      if (goal) goal.second = undefined;
+      if (ad) ad.second = undefined;
+    }
     const stopped = landing === 'break' || (!landing && timeline.enter(raw, false, true) && timeline.locate(raw).ad);
     if (chosen !== undefined) {
       picked = ad = undefined;
@@ -225,7 +243,9 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
   // Compare the state instead of relying on event types, because commands update
   // `playing` before the event fires. Controls used during an ad also count.
   function onToggle() {
-    if (video.paused === !playing || video.ended) return;
+    // The end of the video pauses it without a user action.
+    if (video.ended) playing = !video.paused;
+    if (video.paused === !playing) return;
     playing = !video.paused;
     if (!playing && now() - pressed > 1500) pausedUnexpectedly();
     tell({action: playing ? 'play' : 'pause'});
@@ -265,7 +285,9 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       listener = next;
       return close; // Unsubscribing also releases the player.
     },
-    pause() { setPlaying(false); },
+    // A cue pauses the video when it arrives. An earlier pause could stop an ad before the
+    // target, because the ad is not detectable until the seek starts.
+    pause() { if (!listener || !goal?.pause) setPlaying(false); },
     seek(target) { moveTo(target); },
     adjust(seconds) {
       if (ad || goal || video.paused) return;

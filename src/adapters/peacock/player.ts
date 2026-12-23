@@ -103,6 +103,7 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
 
   function setPlaying(next: boolean) {
     normalSpeed();
+    onToggle(); // Report a user action whose event is still pending.
     playing = next;
     if (!next) video.pause();
   }
@@ -423,7 +424,9 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
   // update `playing` before the event fires. Controls used during an ad also count:
   // they determine the state after the ad.
   function onToggle() {
-    if (video.paused === !playing || video.ended) return;
+    // The end of the video pauses it without a user action.
+    if (video.ended) playing = !video.paused;
+    if (video.paused === !playing) return;
     playing = !video.paused;
     if (!playing && performance.now() - pressed > 1500) pausedUnexpectedly();
     tell({action: playing ? 'play' : 'pause'});
@@ -492,7 +495,8 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
       listener = next;
       return close; // Unsubscribing also releases the player.
     },
-    pause() { setPlaying(false); },
+    // See `pause` in mapped.ts.
+    pause() { if (!listener || !(goal && 'pause' in goal && goal.pause)) setPlaying(false); },
     seek(target) {
       if (near(target)) fine(target);
       else coarse(target);
@@ -511,6 +515,7 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
         return;
       }
       // If the player is paused during a seek, an ad in between is paused as well.
+      onToggle();
       if (video.paused) {
         playing = true;
         void video.play().catch(() => { playing = !video.paused; });
@@ -518,6 +523,7 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
       coarse(target, true);
     },
     async play() {
+      onToggle();
       playing = true;
       try { await video.play(); } catch (error) {
         playing = !video.paused;

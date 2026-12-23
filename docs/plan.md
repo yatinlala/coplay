@@ -94,6 +94,14 @@ server, remote code or media sharing. Test each behavior before marking it as co
 - Known defect without an ad map: about 1 in 4,400 random adapter sessions fails, because a button
   is pressed within milliseconds of a commanded seek or a seek lands within about a second of a
   break.
+- Known defects with an ad map, observed only in the simulator: the position can be up to 0.9 s off
+  immediately after an unplayed break. A play press can be lost while the adapter replaces a
+  discarded map. If a user cancels an ad before its countdown appears and Peacock omitted one of its
+  ads, positions stay wrong until the next seek.
+- To verify on live Peacock: a seek back to the start of an unplayed break does not play its ads. The
+  simulator assumes this.
+- [x] Run a party between two windows on live Peacock, across two ad breaks and with competing seeks.
+      The median difference between the positions was 11 ms. Both windows ran on one computer.
 - [ ] Complete tests for navigation, teardown, malformed input and long sessions. Run CI from a clean
       installation. Complete packaging and the troubleshooting guide.
 - [ ] Later: pairing with QR codes, support for page reloads, which would require an offscreen document
