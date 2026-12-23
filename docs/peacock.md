@@ -91,6 +91,21 @@ If the map is missing, invalid or contradicts the player, the adapter discards i
 positions instead. The player contradicts the map if a countdown matches no listed break, or if
 a listed break plays for 3 s with a scrubber and without a countdown.
 
+## Opening an episode without a reload
+
+Recorded on 2026-12-22 in one Chrome window on Windows, with two episodes:
+
+- Peacock navigates within one document. `history.pushState` with the path
+  `/watch/playback/vod/_/<id>`, followed by a `popstate` event, opens the episode from the home page
+  and from another episode. This works from an isolated world, so a content script requires no access
+  to Peacock's router. The router is also available to the page as `legacyBrowseHistory`.
+- Each new episode creates a new video element. Playback or an initial ad started within about 2 s,
+  with sound and without a user gesture in the document. Chrome can still block automatic
+  playback in a profile that has rarely played Peacock.
+- An unknown ID displays `[data-testid="playback-error"]` and creates no video. The path does not
+  change. Opening a valid episode from this page did not work within 12 s. Opening the home page first
+  and then the episode worked in about 2 s.
+
 ## Ad breaks and player replacement
 
 `tests/peacock-sim.js`, `tests/party.spec.js` or `tests/wiring.js` covers these

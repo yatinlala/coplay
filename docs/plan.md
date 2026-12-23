@@ -79,31 +79,121 @@ server, remote code or media sharing. Test each behavior before marking it as co
       ads, and an ad paused by the viewer.
 - [x] Calculate positions and detect ads from Peacock's ad map. See
       [the observations](peacock.md#ad-map).
-- Known limitation with an ad map: about 1 in 1,600 random adapter sessions reports a wrong position.
-  Peacock must omit a listed ad, the user must scrub away before the countdown appears, and must then
-  use the ±10 s buttons. The next scrubber seek corrects the position. On live Peacock, the scrubber
-  disappeared within 40 ms, so this sequence may be impossible.
-- Known limitations without an ad map: for up to a second after a seek, a target that is past a break
-  by exactly the length of an earlier ad cannot be distinguished from content. A seek that lands
-  within a second after a watched break can replay its ad without a countdown. Calibration immediately
-  before an unwatched break can start the break early.
+- Known defects are listed in [section 7](#known-adapter-defects).
 
 ## 6. Hardening and release
 
 - [x] Display the status over the video, provide redacted reports, check versions and reconnect.
-- Known defect without an ad map: about 1 in 4,400 random adapter sessions fails, because a button
-  is pressed within milliseconds of a commanded seek or a seek lands within about a second of a
-  break.
-- Known defects with an ad map, observed only in the simulator: the position can be up to 0.9 s off
-  immediately after an unplayed break. A play press can be lost while the adapter replaces a
-  discarded map. If a user cancels an ad before its countdown appears and Peacock omitted one of its
-  ads, positions stay wrong until the next seek. If the video is paused within about 0.05 s
-  of the start of an unplayed break, the adapter can report an ad until someone presses play (random
-  session 12866).
 - [x] Run a party between two windows on live Peacock, across two ad breaks and with competing seeks.
       The median difference between the positions was about 10 ms. Both windows ran on one
       computer.
-- [ ] Complete tests for navigation, teardown, malformed input and long sessions. Run CI from a clean
-      installation. Complete packaging and the troubleshooting guide.
-- [ ] Later: pairing with QR codes, support for page reloads, which would require an offscreen document
-      to own the connection, and a second service.
+- [x] Run CI from a clean installation. Test malformed input (`tests/fuzz.js`) and the release of
+      resources after teardown (`npm run sim`, `npm run soak`).
+- [ ] Complete tests for navigation and sessions of several hours. Complete packaging and the
+      troubleshooting guide.
+- [ ] Later: pairing with QR codes and a second service.
+
+## 7. Reliability
+
+Complete these steps in order. Steps 1 to 4 come before the features in section 8. Move the connection
+out of the tab between steps 1 and 2, because it changes what the simulations must cover.
+
+1. [x] Exclude replies delayed by an outage from the round-trip time and jitter. The engine
+       tolerated a drift of 0.3 to 0.9 s for about 20 s after an outage. The random sessions now
+       include outages and compare the result with the controls that the host accepted.
+2. [ ] Generate every engine session before it runs, so that failures can be reduced as in
+       `tests/sim/scenario.js`. Add resyncs, player replacement and episode changes.
+3. [ ] Check the safety properties of [the correctness contract](correctness.md) after every event
+       instead of only at the end. Test the engine with deliberate defects. In a sample of 94, 34
+       were not detected, including one that accepts stale pauses. Add a test for each, or record
+       why it has no effect.
+4. [ ] Run new seeds every night in CI, together with `npm run test:network` and `WILD=1`. The
+       current workflow repeats the same seeds and runs neither.
+5. [ ] Fix the adapter defects below.
+6. [ ] Test two real home networks. Replay recorded Peacock traces against `tests/peacock-sim.js`
+       to find differences between the simulator and the live player.
+
+### Known adapter defects
+
+Measured in the simulator on 2026-12-22. The rates do not apply to live Peacock.
+
+- With an ad map, 6,000 random sessions (seeds 10000 to 15999) passed. This range includes session
+  12866, which was previously listed as a failure.
+- With an ad map, 54 of 3,000 longer sessions (`WILD=1`, seeds 10000 to 12999) failed. Most either
+  missed a button seek or reported a seek that did not occur. Six reported a wrong position,
+  usually by the length of a 5 or 10 s ad, for example 10508 and 12942. Five never recovered, for
+  example 10769 and 12751.
+- With an ad map, a break whose listed length is wrong by less than about 2 s is accepted, because
+  the countdown is only accurate to about 1.5 s. Positions after it stay wrong by the difference
+  while both sides display "In sync". `SIM_SEED=6007 SIM_COUNT=1 npm run sim` reproduces this with
+  47 s listed and 45.045 s played.
+- Without an ad map, 5 of 8,000 random sessions (seeds 10000 to 17999) failed: 12320, 14847, 15208,
+  15502 and 15733. In 15502 the adapter reported content during an ad, which permits the engine to
+  control the ad.
+- Without an ad map, a target that is past a break by exactly the length of an earlier ad cannot be
+  distinguished from content for up to a second after a seek. A seek that lands within a second
+  after a watched break can replay its ad without a countdown. Calibration immediately before an
+  unwatched break can start the break early.
+- Not reproduced in these runs: a play press that is lost while the adapter replaces a discarded map.
+
+### Keep the party when the page reloads
+
+Reloading the Peacock tab currently closes the connection, and both people must pair again. The
+connection belongs to the content script, whose lifetime ends with the page.
+
+A test extension kept a WebRTC connection in an offscreen document on 2026-12-22, in local Chromium
+with a simulated page. The connection stayed open through three reloads, a full navigation and 45 s
+without any Peacock tab. Its 50 ms timer was never delayed by more than a few milliseconds.
+
+- [ ] Move `Peer` and the state of the party (role, episode, last committed play or pause state and
+      position) to an offscreen document. This requires the `offscreen` permission and a service worker.
+- [ ] Keep the player adapter and the sync engine in the tab, close to the video. After a reload, the
+      new content script connects to the offscreen document and starts a new run, as a resync does now.
+- [ ] Pause the other player while the page reloads, then restore the last committed state. A committed
+      pause must survive the reload.
+- [ ] Permit only one Peacock tab to control the party. End the party four minutes after its tab is
+      closed, or when someone selects Disconnect.
+- [ ] Extend the correctness contract and the wiring simulation with reloads at any time, including
+      during pairing, an ad, a seek and an outage. Test reloads in the packaged extension and on live
+      Peacock.
+- Limits: closing Chrome, reloading the extension, computer sleep and a change of network still
+  require new codes, because there is no server through which to exchange new addresses.
+
+## 8. Features
+
+### Open an episode for everyone
+
+When either person opens an episode, it opens for the other person as well, so that both no longer
+have to find it first. The host orders concurrent requests like other intents. Pairing must also work
+before either person has opened an episode.
+
+- [x] Determine on live Peacock how to open an episode without reloading the page. A history change
+      from the content script is sufficient. See
+      [the observations](peacock.md#opening-an-episode-without-a-reload).
+- [ ] Reproduce this navigation in `tests/peacock-sim.js`, including the error page that requires a
+      return to the home page.
+- [ ] Test that a connection persists while the other side opens an episode, with two paired windows on
+      live Peacock.
+- [ ] Send only the episode ID, validate it at the boundary, and construct the address locally. Never
+      navigate to an address that the other side sent, and never record the ID in reports.
+- [ ] Handle an episode that is unavailable to one account, a profile prompt, and automatic playback
+      of the next episode on both sides. Opening an episode must not cause the other side to send the
+      same request back.
+- [ ] Add these properties to the correctness contract and test them with random sessions before live
+      Peacock: both sides reach the last accepted episode, no command for one episode reaches another,
+      requests do not repeat, and concurrent requests, outages and failed navigation either converge or
+      display an error.
+
+### More than two people
+
+- [ ] Keep one host that orders all controls, with one connection to each guest. Track readiness, ads,
+      clock offset and message order separately for each guest.
+- [ ] Decide whether everyone waits for a slow or disconnected guest, what happens when the host
+      leaves, and whether exchanging codes with each guest is acceptable without a server.
+- [ ] Extend the correctness contract and the simulations to any number of guests first. With one
+      guest, the behavior must not change.
+
+### Emoji reactions
+
+- [ ] Send reactions outside the sync engine. Validate them against a fixed set, limit their rate and
+      discard them during an outage, so that they cannot affect playback.

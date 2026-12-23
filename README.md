@@ -93,7 +93,7 @@ includes no public TURN credentials. **Local test only** disables both TURN and 
 runs the browser tests. GitHub Actions runs both sets on every push.
 
 `npm run test:sync` requires only Node. It tests the sync engine with simulated
-time, networks and players, including random sessions (`SEEDS=5000 node --test
+time, networks and players, including random sessions with outages (`SEEDS=5000 node --test
 tests/fuzz.js`), and the conversion between raw and content time (`tests/map.js`).
 `tests/wiring.js` runs two independent sessions over simulated
 WebRTC.
@@ -115,7 +115,8 @@ The browser tests use the Chromium from `flake.nix`:
   Peacock's ad map (`--project=mapped`) and once without it (`--project=default`).
   `FUZZ=12000` runs the random sessions with seeds below 12,000, and `FROM=4000` skips the
   first 4,000. `SEED=n SHOW=1` replays one session and prints its trace. `WILD=1`
-  adds longer sessions with several breaks, stalls and hidden tabs, of which a few still fail.
+  adds longer sessions with several breaks, stalls and hidden tabs, of which about 1 in 55
+  still fails.
   See [the player
   observations](docs/peacock.md). Reproduce newly observed Peacock behavior in the
   simulator before you fix it.
