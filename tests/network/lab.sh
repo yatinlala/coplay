@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs a command inside a simulated internet. It requires neither root nor a real network:
 #
 #   home a ── router ra ──┐
@@ -36,14 +36,14 @@ table ip nat { chain out { type nat hook postrouting priority 100; oifname wan m
 table ip filter { chain pass { type filter hook forward priority 0; iifname wan ct state new drop; };
   chain own { type filter hook input priority 0; iifname wan ct state new drop; }; }
 RULES
-  printf '#!/bin/sh\nexec ip netns exec %s "%s" "$@"\n' $h "${CHROMIUM:-/usr/bin/chromium}" > /run/lab/browser-$h
+  printf '#!/bin/sh\nexec ip netns exec %s "%s" "$@"\n' $h "${CHROMIUM:?Run this inside nix develop}" > /run/lab/browser-$h
   chmod +x /run/lab/browser-$h
 done
 ip -n inet addr add 100.64.0.1/32 dev lo
 ip netns exec inet sysctl -qw net.ipv4.ip_forward=1
 ip netns exec inet node "$here/stun.js" &
 # There is no public route. The test server's database and logs also remain in the lab.
-command -v turnserver >/dev/null || { echo 'Install coturn for the network lab' >&2; exit 1; }
+command -v turnserver >/dev/null || { echo 'Run this inside nix develop' >&2; exit 1; }
 ip netns exec inet turnserver -n --listening-ip=100.64.0.1 --relay-ip=100.64.0.1 \
   --realm=coplay.test --lt-cred-mech --user=lab:only-in-this-lab --no-cli --no-tls --no-dtls \
   --pidfile=/run/lab/turn.pid --userdb=/run/lab/turn.db --log-file=stdout >/run/lab/turn.log 2>&1 &

@@ -92,19 +92,19 @@ includes no public TURN credentials. **Local test only** disables both TURN and 
 `npm run check` runs the typecheck, the linter and the sync tests. `npm test` also
 runs the browser tests. GitHub Actions runs both sets on every push.
 
-`npm run test:sync` requires only Node 24. It tests the sync engine with simulated
+`npm run test:sync` requires only Node. It tests the sync engine with simulated
 time, networks and players, including random sessions (`SEEDS=5000 node --test
 tests/fuzz.js`), and the conversion between raw and content time (`tests/map.js`).
 `tests/wiring.js` runs two independent sessions over simulated
 WebRTC.
 
-The browser tests require Chromium, OpenSSL, and FFmpeg with libvpx and libopus:
+The browser tests use the Chromium from `flake.nix`:
 
 - `npm run sim` runs the built content script twice against two simulated Peacock
   players on one virtual clock. See [the correctness contract](docs/correctness.md).
   `SIM_SEED=42 SIM_COUNT=1 npm run sim` replays one generated history in addition
   to the fixed intent tests. A failure prints a reduced history that violates the
-  same property. Set `CHROMIUM=/usr/bin/chromium` to use the system Chromium.
+  same property.
 - `CYCLES=100 npm run soak` repeatedly pairs, resyncs and disconnects the same two
   Chromium tabs with synthetic media. It writes the heap, document, node and
   listener counts after garbage collection to
@@ -126,8 +126,7 @@ The browser tests require Chromium, OpenSSL, and FFmpeg with libvpx and libopus:
   five minutes.
 - `npm run test:network` places each browser in its own home network behind a NAT
   router. It covers delay, packet loss, interrupted links, Wi-Fi loss, blocked direct
-  paths and the TURN backup. It requires Linux, `ip`, `nft`, `tc` and `coturn`, but
-  not root. It uses `/usr/bin/chromium` unless `CHROMIUM` specifies another path.
+  paths and the TURN backup. It requires Linux, but not root.
   `tests/network/lab.sh` can run any command in this environment.
 
 ## How synchronization works
@@ -169,21 +168,19 @@ has no matching player, report that as well.
 `build/` is generated and safe to delete. Keep private traces and saved releases in
 `.local/`, outside the build. Git ignores both directories.
 
-Install Node 24, npm, OpenSSL, and FFmpeg with libvpx and libopus. From the repository
-root, run:
+`flake.nix` provides every tool that is required to build and test Coplay on Linux. With direnv,
+run `direnv allow` once, and the tools are then available whenever you enter the directory. Without
+direnv, run `nix develop`. Then run:
 
 ```sh
 npm ci
-npx playwright install chromium
 npm test
 ```
 
-To use the system Chromium, skip the browser download and run
-`CHROMIUM=/usr/bin/chromium npm test`. The browser tests build `build/extension/`,
-intercept the Peacock URL locally, and use generated video and host-only WebRTC in two
-new profiles. They open the popup document in a separate tab that targets the simulated
-page. They do not log in to Peacock or test DRM. Screenshots are written to
-`.local/test-results/browser/`.
+The browser tests build `build/extension/`, intercept the Peacock URL locally, and use
+generated video and host-only WebRTC in two new profiles. They open the popup document in a
+separate tab that targets the simulated page. They do not log in to Peacock or test DRM.
+Screenshots are written to `.local/test-results/browser/`.
 
 To build without testing, run `npm run build`. In Chrome's **Load unpacked** dialog,
 select `build/extension/`. To transfer the build, create a zip file of that folder's

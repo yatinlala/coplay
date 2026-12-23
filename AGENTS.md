@@ -32,9 +32,10 @@ Coplay is a Chrome extension that synchronizes Peacock playback between two user
 
 - Write the test first and confirm that it fails before you write the implementation. Test behavior and interfaces, not implementation details.
 - Reproduce newly observed Peacock behavior in `tests/peacock-sim.js` before you fix it.
+- `flake.nix` provides every tool that the commands below require. If direnv has not loaded it, prefix them with `nix develop -c`. Add new tools to the flake and do not rely on programs that are installed on the computer.
 - Run `npm run check` while you work. It runs the typecheck, the linter and the sync tests.
 - Run `npm test` before you finish a change to the adapter, transport, extension or UI. It also runs the browser tests, which require Chromium and FFmpeg.
-- Run `npm run test:network` after you change connection or recovery code. It requires Linux and the tools listed in the README.
+- Run `npm run test:network` after you change connection or recovery code. It requires Linux.
 - To run the random sync tests faster, divide the seeds between processes: `START=250 SEEDS=250 node --test tests/fuzz.js`.
 - When a random test fails, report its seed and pin the failure as an explicit regression test.
 - Avoid fixed sleeps. Use virtual time or poll for the condition with a deadline. To verify sustained playback, sample it throughout the interval.

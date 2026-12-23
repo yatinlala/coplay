@@ -39,6 +39,9 @@ echo 'return peacock().length' | npm run --silent live -- run
 npm run live -- down                # close the test browser and disconnect
 ```
 
+The virtual machine needs only Chrome and the SSH server that the setup script installs. Node, the
+build and the tests run on the host computer, and `flake.nix` provides their tools.
+
 `up` can take several minutes while Windows starts. The new Chrome profile does not contain Coplay.
 Load a build in it, as described below, before you test the extension.
 
