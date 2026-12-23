@@ -37,7 +37,7 @@ async function unpack(text: string) {
   return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(output.subarray(0, length)));
 }
 
-export async function decode(text: string, type: Bundle['type'], allowRelay = false): Promise<Bundle> {
+export async function decode(text: string, type: Bundle['type'], own: string, allowRelay = false): Promise<Bundle> {
   if (typeof text !== 'string' || text.length > 48000) throw new Error('Invalid pairing code size');
   text = text.trim();
   if (!text.startsWith(prefix)) throw new Error('Expected a COPLAY1 pairing code');
@@ -47,7 +47,6 @@ export async function decode(text: string, type: Bundle['type'], allowRelay = fa
   } catch {
     throw new Error('Damaged or incomplete pairing code. Copy the entire code again.');
   }
-  const own = chrome.runtime.getManifest().version;
   if (data?.version !== own) {
     const theirs = typeof data?.version === 'string' && /^[\d.]{1,20}$/.test(data.version) ? data.version : 'an older version';
     throw new Error(`You are using Coplay ${own}, but the other person is using ${theirs}. Install the same version on both and reload Peacock.`);

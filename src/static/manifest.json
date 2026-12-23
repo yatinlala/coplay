@@ -3,6 +3,10 @@
   "name": "Coplay",
   "version": "0.5.5",
   "description": "Two-person watch party for Peacock.",
+  "minimum_chrome_version": "116",
+  "permissions": ["offscreen"],
+  "sandbox": { "pages": ["connection.html"] },
+  "background": { "service_worker": "worker.js" },
   "action": { "default_popup": "popup.html" },
   "content_scripts": [{
     "matches": ["https://www.peacocktv.com/*"],

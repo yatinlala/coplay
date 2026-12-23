@@ -16,7 +16,8 @@ const adTimeout = 600000;
 const adGrace = 2000;
 type Mode = 'calibrating' | 'waiting' | 'preparing' | 'scheduled' | 'playing' | 'paused' | 'stopped';
 
-export function synchronize(role: 'host' | 'guest', player: Player, link: Transport, clock: Clock, resume?: boolean) {
+export function synchronize(role: 'host' | 'guest', player: Player, link: Transport, clock: Clock,
+    resume?: boolean, restored?: number) {
   const host = role === 'host';
   const initial = player.read();
   const timing = new Timing();
@@ -24,7 +25,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let error = '';
   let rev = 0;
   let seq = 0;
-  let target = initial.position;
+  // After a reload, the position of the previous page takes precedence over the new player.
+  let target = restored ?? initial.position;
   let desired = resume ?? initial.playing;
   let calibrated = false;
   let astray = 0; // the time since which a placed player has been at another position
@@ -146,7 +148,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       localReady = guestReady = false;
     }
     if (!host) return;
-    if (mode === 'calibrating') target = Math.max(target, position);
+    if (mode === 'calibrating') { if (restored === undefined) target = Math.max(target, position); }
     else if (!on) { rev++; prepare(chosen ? target : Math.max(target, position), desired); }
     else if (mode !== 'preparing') { rev++; chosen = false; prepare(position, desired, true); }
   }
@@ -367,7 +369,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   return {
     status() {
       const {playing, position} = player.read();
-      return {mode, rev, desired, playing, position, localAd, peerAd, ready: localReady,
+      return {mode, rev, desired, playing, position, committed: mode === 'playing' ? position : target, localAd, peerAd, ready: localReady,
         error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter};
     },
     play: () => guard(() => local({action: 'play'})),

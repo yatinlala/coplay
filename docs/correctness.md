@@ -17,6 +17,9 @@ party.
 - S6–S9. There are no feedback loops or unbounded queues. A committed pause survives
   recovery unless a later play supersedes it. Teardown prevents further playback
   commands and releases the session's timers, listeners and connection.
+- A page that reloads does not end the party. The state of the new player never replaces the
+  committed play or pause state or position. Only one page controls a party. A party whose tab was
+  closed ends after four minutes.
 - S10–S12. Direct-only mode excludes relay candidates. Reports contain no pairing
   credentials. The connection carries only protocol messages, never audio, video or
   page data.
@@ -28,7 +31,7 @@ party.
   last accepted intent unless it is superseded. A paused ad requires the user to press
   play, and the extension never resumes it. A disconnected party has not converged.
 - L4–L6. The party recovers after temporary outages within the reconnection period,
-  after player replacement and after a resync. Tests check sustained content position
+  after player replacement, after a page reload and after a resync. Tests check sustained content position
   and playback, not a single matching sample or two matching labels.
 - L7–L9. Pairing, teardown and unrecoverable failures either complete or explain which
   action is required. A failure is not an acceptable result in a healthy scenario.
@@ -46,11 +49,17 @@ source revision. When you reduce a failure, delete events without moving the rem
 ones, and accept a reduction only if it violates the same property. A missing
 precondition is not a defect.
 
-The browser simulation runs the built content script in two separate realms. Its scope
+The browser simulation runs the built content script and the built connection script of each side
+in separate realms. Its scope
 starts with the local exchange of codes. Real compression completes before virtual time
 starts. Random pairing secrets are opaque and are not part of the replay data. The
 fixture holds the true player state. Browser scheduling, trusted gestures, real ICE, DRM
 and ads on the live service still require independent acceptance tests.
+
+`tests/wiring.js` simulates page reloads. The timers and messages of a page end with it, as in Chrome,
+and the notification of the offscreen document can arrive after the next page has loaded. Its random
+sessions combine reloads, resyncs, controls and outages, but contain no ads. The browser simulator
+does not reload pages yet.
 
 ## Current browser simulator coverage
 

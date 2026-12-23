@@ -24,6 +24,7 @@ function render(status: Status) {
   const next = status.phase;
   if (next !== phase) {
     phase = next;
+    el('save').hidden = false;
     input.value = '';
     error.textContent = '';
     el('copy').textContent = 'Copy code';
@@ -63,11 +64,12 @@ async function send(request: PairAction) {
     if (result.failure) error.textContent = result.failure;
     else render(result);
   } catch (reason) {
-    clearInterval(timer);
+    // The page may be reloading. Keep polling, and render every control when it returns.
     render({phase: 'idle'});
+    phase = undefined;
     el('start').hidden = el('options').hidden = el('incoming').hidden = el('save').hidden = el('switch').hidden = el('privacy').hidden = true;
     el('status').textContent = 'Player tab unavailable';
-    error.textContent = `Reopen pairing from Peacock. ${(reason as Error).message}`;
+    error.textContent = `Wait for Peacock to load, or reopen pairing from Peacock. ${(reason as Error).message}`;
   } finally {
     if (id === revision) pending = false;
   }
@@ -142,5 +144,5 @@ el('copy').onclick = async () => {
     code.select();
   }
 };
-const timer = setInterval(() => send({action: 'inspect'}), 500);
+setInterval(() => send({action: 'inspect'}), 500);
 void send({action: 'inspect'});

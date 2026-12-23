@@ -5,7 +5,7 @@
   "scripts": {
     "check": "npm run typecheck && npm run lint && npm run test:sync",
     "test": "npm run check && npm run test:browser",
-    "build": "vite build",
+    "build": "vite build && vite build --mode connection",
     "typecheck": "tsc",
     "lint": "oxlint --deny-warnings src tests vite.config.js playwright.config.js",
     "test:browser": "npm run build && playwright test --output .local/test-results/browser tests/*.spec.js",

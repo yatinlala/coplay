@@ -2,9 +2,12 @@
 // and simulated time and latency. Only the adapter is also fake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHub } from '../src/extension/hub.ts';
 import { createParty } from '../src/extension/session.ts';
 import { generator } from './sim/random.js';
 import { network } from './sim/network.js';
+import { channel } from './sim/port.js';
 import { scheduler } from './clock.js';
 
 const realTimeout = setTimeout;
@@ -12,13 +15,17 @@ let pcs, now, latency;
 globalThis.window = globalThis;
 globalThis.chrome = {runtime: {getManifest: () => ({version: '1.0'})}};
 
-export async function wiring({ready = () => 200} = {}) {
+// The page that runs the current code. Timers and messages of a page end with it.
+const pages = new AsyncLocalStorage();
+const inPage = (page, fn) => (...args) => { if (!page?.gone) return pages.run(page, fn, ...args); };
+
+export async function wiring({ready = () => 200, pairing = async () => {}} = {}) {
   const clock = scheduler(1000, () => new Promise(setImmediate));
   const {advance, cancel} = clock;
-  const {timer} = clock;
+  const timer = (fn, ms, every) => clock.timer(inPage(pages.getStore(), fn), ms, every);
   now = clock.now;
   latency = () => 40;
-  const net = network(clock, data => latency(data));
+  const net = network({...clock, timer: (fn, ms) => clock.timer(inPage(undefined, fn), ms)}, data => latency(data));
   pcs = net.pcs;
   globalThis.RTCPeerConnection = net.Connection;
   Object.assign(globalThis, {setTimeout: timer, clearTimeout: cancel,
@@ -46,11 +53,50 @@ export async function wiring({ready = () => 200} = {}) {
     }
     self.user = (action, position) => { freeze(); if (action !== 'seek') v.playing = action === 'play'; else v.position = position; listener?.({action, position}); };
     self.element = {};
-    const party = createParty({
-      attach, video: () => self.element, contentId: () => read().contentId,
-      ready: () => !self.away, unexplainedPause: () => self.unexplained ?? -Infinity, trace: [],
-    });
-    self.send = party.handle;
+    const tabs = new Set();
+    const hub = createHub(async tab => tabs.has(tab), '1.0', {now, after(ms, fn) { const task = timer(fn, ms); return () => cancel(task); }});
+    let tab = 0, page, link;
+    self.load = (id = tab) => {
+      tab = id;
+      tabs.add(tab);
+      const own = page = {};
+      pages.run(page, () => {
+        const party = createParty({
+          attach, video: () => self.element, contentId: () => read().contentId,
+          ready: () => !self.away, unexplainedPause: () => self.unexplained ?? -Infinity, trace: [],
+          keepAwake() { own.awake = (own.awake ?? 0) + 1; return () => { own.awake--; }; },
+        }, async () => {
+          link = channel((name, fn) => inPage(name === 'tab' ? own : undefined, fn));
+          const {hub: port} = link;
+          pages.run(undefined, () => hub.connect(id, port));
+          return link.tab;
+        });
+        self.send = request => pages.run(own, party.handle, request);
+        self.save = () => pages.run(own, party.save);
+      });
+    };
+    // Ends the page without any cleanup by the content script. `late` delays the
+    // notification of the offscreen document.
+    self.unload = ({closed = false, late = 0} = {}) => {
+      self.save();
+      page.gone = true;
+      if (closed) tabs.delete(tab);
+      const {close} = link;
+      if (late) clock.timer(close, late); else close();
+      listener = undefined;
+      self.open = 0;
+      Object.assign(v, {playing: false, seeking: false, rate: 1, key: undefined, phase: 'content'});
+    };
+    // Loads the page again with a new player at `position`.
+    self.reload = async ({ms = 800, position = 3, autoplay = true, late = 0, id = tab, closed = false} = {}) => {
+      self.unload({closed, late});
+      await advance(ms);
+      Object.assign(v, {position, since: now(), playing: autoplay});
+      self.element = {};
+      self.load(id);
+    };
+    self.awake = () => page.awake ?? 0;
+    self.load();
     self.status = () => self.send({action: 'inspect'});
     return self;
   }
@@ -62,7 +108,9 @@ export async function wiring({ready = () => 200} = {}) {
   };
   async function pair() {
     const code = await offer(host, {action: 'create', localOnly: true, text: ''}, 'offer');
+    await pairing('host', {host, guest});
     const answer = await offer(guest, {action: 'join', localOnly: true, text: code}, 'answer');
+    await pairing('guest', {host, guest});
     await host.send({action: 'accept', text: answer});
   }
   await pair();
@@ -76,6 +124,7 @@ test('pairs, synchronizes and controls', async () => {
   const w = await wiring();
   await w.advance(3000);
   assert.match(await w.modes(), synced);
+  assert.deepEqual([w.host.awake(), w.guest.awake()], [1, 1]);
   w.guest.user('play');
   await w.advance(3000);
   assert.match(await w.modes(), /^playing\/playing/);
@@ -139,6 +188,7 @@ test('the adapter is released when synchronization ends', async () => {
     await (end === 'peer' ? w.host : w.guest).send({action: 'disconnect'});
     await w.advance(1000);
     assert.equal(w.guest.open, 0, end);
+    assert.equal(w.guest.awake() + w.host.awake(), 0, end);
     assert.equal(w.host.open, 0, end);
   }
 });
@@ -355,4 +405,167 @@ test('a report on an invalid invitation does not quote the invitation', async ()
   assert.equal(report.state.phase, 'closed');
   assert.equal(report.state.error, 'Invalid invitation description');
   assert.doesNotMatch(JSON.stringify(report), /example|candidate/);
+});
+
+const near = (w, position, within = 0.3) => {
+  for (const s of [w.host, w.guest]) assert.ok(Math.abs(s.read().position - position) < within, `${s.name} at ${s.read().position}, expected ${position}`);
+};
+
+test('a reload keeps the party, its position and its playing or paused state', async () => {
+  for (const name of ['host', 'guest']) for (const playing of [true, false]) for (const autoplay of [true, false]) for (const late of [0, 1500]) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.host.user('seek', 300);
+    await w.advance(3000);
+    if (playing) { w.guest.user('play'); await w.advance(3000); }
+    const {position} = w.host.read(), when = JSON.stringify({name, playing, autoplay, late});
+    await w[name].reload({autoplay, late});
+    await w.advance(8000);
+    assert.match(await w.modes(), playing ? /^playing\/playing \| connected\/connected/ : /^paused\/paused \| connected\/connected/, when);
+    if (playing) {
+      assert.ok(w.host.read().position > position && w.host.read().position < position + 9, `${when} ${w.host.read().position}`);
+      near(w, w.host.read().position);
+    } else near(w, 300);
+    // Both people can still control playback.
+    w[name].user('pause');
+    await w.advance(2000);
+    assert.match(await w.modes(), /^paused\/paused/, when);
+  }
+});
+
+test('the other player is paused while a page reloads', async () => {
+  for (const name of ['host', 'guest']) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.guest.user('play');
+    await w.advance(3000);
+    const other = w[name === 'host' ? 'guest' : 'host'];
+    w[name].unload();
+    await w.advance(1000);
+    assert.equal(other.video.playing, false);
+    assert.equal((await other.status()).phase, 'connected');
+    assert.match((await other.status()).text, /Waiting for the other player/);
+  }
+});
+
+test('a control used by the other side during a reload applies after it', async () => {
+  for (const name of ['host', 'guest']) for (const action of ['play', 'pause', 'seek']) {
+    const w = await wiring();
+    await w.advance(3000);
+    if (action === 'pause') { w.guest.user('play'); await w.advance(3000); }
+    const other = w[name === 'host' ? 'guest' : 'host'];
+    w[name].unload();
+    await w.advance(1000);
+    other.user(action, action === 'seek' ? 200 : undefined);
+    await w.advance(1000);
+    w[name].load();
+    await w.advance(8000);
+    assert.match(await w.modes(), action === 'play' ? /^playing\/playing/ : /^paused\/paused/, `${name} ${action}`);
+    if (action === 'seek') near(w, 200);
+  }
+});
+
+test('the committed position survives when both pages reload at about the same time', async () => {
+  for (const [first, second] of [['host', 'guest'], ['guest', 'host']]) for (const gap of [0, 200, 600, 2000]) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.host.user('seek', 321);
+    await w.advance(3000);
+    await w[first].reload({position: 5});
+    await w.advance(gap);
+    await w[second].reload({position: 90});
+    await w.advance(8000);
+    assert.match(await w.modes(), /^paused\/paused/, `${first} ${gap}`);
+    near(w, 321);
+  }
+});
+
+test('a new tab continues the party of a closed tab, but not the party of an open tab', async () => {
+  const w = await wiring();
+  await w.advance(3000);
+  w.guest.user('seek', 100);
+  await w.advance(3000);
+  await w.guest.reload({id: 7, closed: true, ms: 200000});
+  await w.advance(8000);
+  assert.match(await w.modes(), /^paused\/paused \| connected\/connected/);
+  near(w, 100);
+  await w.guest.reload({id: 8});
+  await w.advance(3000);
+  assert.equal((await w.guest.status()).phase, 'idle');
+});
+
+test('a party ends four minutes after its tab was closed', async () => {
+  const w = await wiring();
+  await w.advance(3000);
+  w.guest.unload({closed: true});
+  await w.advance(238000);
+  assert.equal((await w.host.status()).phase, 'connected');
+  await w.advance(4000);
+  assert.equal((await w.host.status()).phase, 'closed');
+  w.guest.load(9);
+  await w.advance(1000);
+  assert.equal((await w.guest.status()).phase, 'idle');
+});
+
+test('a page learns that the other side left during its reload', async () => {
+  const w = await wiring();
+  await w.advance(3000);
+  w.guest.unload();
+  await w.host.send({action: 'disconnect'});
+  await w.advance(1000);
+  w.guest.load();
+  await w.advance(1000);
+  const {phase, error} = await w.guest.status();
+  assert.equal(phase, 'closed');
+  assert.match(error, /other side left/);
+});
+
+test('a reload during pairing keeps the invitation', async () => {
+  for (const name of ['host', 'guest']) {
+    const w = await wiring({pairing: async (step, sides) => {
+      if (step === name) await sides[name].reload();
+    }});
+    await w.advance(5000);
+    assert.match(await w.modes(), synced, name);
+  }
+});
+
+test('random reloads, controls and outages leave the party in sync', async () => {
+  const first = Number(process.env.START ?? 0);
+  for (let seed = first; seed < first + Number(process.env.SEEDS ?? 60); seed++) {
+    const r = generator(seed ^ 0x5eed);
+    const w = await wiring({ready: () => 100 + r(1500)});
+    const base = r(400);
+    let back = 0;
+    setLatency(() => Math.max(base + r(100), back - now()));
+    // An outage during the first handshake ends the pairing.
+    await w.advance(4000 + r(6000));
+    const trace = [];
+    for (let i = 0; i < 12; i++) {
+      const p = r() < 0.5 ? w.host : w.guest, x = r();
+      if (x < 0.4) {
+        const o = {ms: r(5000), position: r(400), autoplay: r() < 0.7, late: r() < 0.3 ? r(3000) : 0};
+        trace.push([now() | 0, p.name, 'reload', o]);
+        await p.reload(o);
+      } else if (x < 0.5) { const ms = r(12000); trace.push([now() | 0, 'outage', ms]); back = now() + ms; }
+      else if (x < 0.6) { if ((await p.status()).phase === 'connected') { trace.push([now() | 0, p.name, 'sync']); await p.send({action: 'sync'}).catch(() => {}); } }
+      else { const action = ['play', 'pause', 'seek'][Math.floor(r(3))], to = r(400); trace.push([now() | 0, p.name, action, to]); p.user(action, to); }
+      await w.advance(r(r() < 0.5 ? 400 : 5000));
+    }
+    await w.advance(Math.max(0, back - now()) + 25000);
+    const when = `seed ${seed} ${JSON.stringify(trace)}`;
+    assert.match(await w.modes(), synced, when);
+    near(w, w.host.read().position, 0.25);
+    // A committed state survives further reloads of either page.
+    w.host.user('seek', 321);
+    await w.advance(6000);
+    w.guest.user('pause');
+    await w.advance(6000);
+    const {position} = w.host.read();
+    for (const s of r() < 0.5 ? [w.host, w.guest] : [w.guest, w.host]) await s.reload({position: r(400)});
+    await w.advance(12000);
+    assert.match(await w.modes(), /^paused\/paused/, when);
+    near(w, position);
+    assert.ok(w.host.open <= 1 && w.guest.open <= 1, when);
+  }
 });

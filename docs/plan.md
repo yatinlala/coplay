@@ -95,8 +95,7 @@ server, remote code or media sharing. Test each behavior before marking it as co
 
 ## 7. Reliability
 
-Complete these steps in order. Steps 1 to 4 come before the features in section 8. Move the connection
-out of the tab between steps 1 and 2, because it changes what the simulations must cover.
+Complete these steps in order. Steps 1 to 4 come before the features in section 8.
 
 1. [x] Exclude replies delayed by an outage from the round-trip time and jitter. The engine
        tolerated a drift of 0.3 to 0.9 s for about 20 s after an outage. The random sessions now
@@ -138,24 +137,22 @@ Measured in the simulator on 2026-12-22. The rates do not apply to live Peacock.
 
 ### Keep the party when the page reloads
 
-Reloading the Peacock tab currently closes the connection, and both people must pair again. The
-connection belongs to the content script, whose lifetime ends with the page.
+An offscreen document owns the connection, so a reload of the Peacock tab does not end the party. The
+connection runs in a sandboxed frame of that document. Directly in the document, it did not recover
+after Wi-Fi was lost for 150 s, TURN failed after about a second, and pairing codes contained local
+addresses. All of these were reproduced in the network lab or in Chromium.
 
-A test extension kept a WebRTC connection in an offscreen document on 2026-12-22, in local Chromium
-with a simulated page. The connection stayed open through three reloads, a full navigation and 45 s
-without any Peacock tab. Its 50 ms timer was never delayed by more than a few milliseconds.
-
-- [ ] Move `Peer` and the state of the party (role, episode, last committed play or pause state and
-      position) to an offscreen document. This requires the `offscreen` permission and a service worker.
-- [ ] Keep the player adapter and the sync engine in the tab, close to the video. After a reload, the
-      new content script connects to the offscreen document and starts a new run, as a resync does now.
-- [ ] Pause the other player while the page reloads, then restore the last committed state. A committed
-      pause must survive the reload.
-- [ ] Permit only one Peacock tab to control the party. End the party four minutes after its tab is
-      closed, or when someone selects Disconnect.
-- [ ] Extend the correctness contract and the wiring simulation with reloads at any time, including
-      during pairing, an ad, a seek and an outage. Test reloads in the packaged extension and on live
-      Peacock.
+- [x] Move `Peer` and the committed state of the party to an offscreen document. The player adapter and
+      the sync engine stay in the tab, close to the video. A new page starts a new run, as a resync does.
+- [x] Pause the other player while the page reloads, then restore the last committed state.
+- [x] Permit only one Peacock tab to control a party. A new tab continues the party of a closed tab. End
+      the party four minutes after its tab was closed.
+- [x] Test random reloads in `tests/wiring.js`, and reloads and a new tab in the packaged extension.
+- [ ] Test reloads on live Peacock. Peacock could pause its player before the page unloads, which would
+      look like a pause by the user.
+- [ ] Add reloads to the browser simulator, including during ads.
+- Known limitation: if one page reloads twice in a row, a control that the guest used between the
+  reloads can be lost.
 - Limits: closing Chrome, reloading the extension, computer sleep and a change of network still
   require new codes, because there is no server through which to exchange new addresses.
 

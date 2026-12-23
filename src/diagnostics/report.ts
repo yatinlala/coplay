@@ -1,7 +1,7 @@
 // An event log for diagnosing failures. It remains in memory until the user saves a
 // report. Never record pairing codes, addresses or video titles.
 const limit = 4000;
-const events: string[] = [];
+export const events: string[] = [];
 
 export function note(what: string) {
   events.push(`${new Date().toISOString()} ${what}`);
@@ -20,7 +20,8 @@ export const redact = (text: string) => private_.reduce((rest, found) => rest.re
 const fields = new Set(['phase', 'path', 'rtt', 'away', 'error', 'ad', 'sync', 'syncError', 'lost',
   'ready', 'position', 'text', 'mode', 'rev', 'desired', 'playing', 'localAd', 'peerAd', 'offset', 'jitter']);
 
-export function report(state: object, player: string[]) {
+// `connection` contains the events of the offscreen document.
+export function report(state: object, player: string[], connection: string[] = []) {
   const lines = (all: string[]) => all.map(redact);
   return {
     coplay: chrome.runtime.getManifest().version,
@@ -29,7 +30,7 @@ export function report(state: object, player: string[]) {
     state: Object.fromEntries(Object.entries(state)
       .filter(([key, value]) => fields.has(key) && ['string', 'number', 'boolean'].includes(typeof value))
       .map(([key, value]) => [key, typeof value === 'string' ? redact(value) : value])),
-    events: lines(events),
+    events: lines([...events, ...connection].sort()), // Each event starts with its time.
     player: lines(player), // adapter log: seconds, positions and decisions
   };
 }

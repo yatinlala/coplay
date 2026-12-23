@@ -1,5 +1,6 @@
-// Runs in a parent page in the browser. Each frame receives the unmodified
-// production bundle, its own Peacock DOM and a different clock origin. Only the
+// Runs in a parent page in the browser. Each side has a frame with the unmodified
+// content script and its own Peacock DOM, and a frame with the script that owns the connection.
+// Both use the clock origin of that side. Only the
 // parent has access to both true positions. One browser task completes all promise
 // continuations.
 export async function run(input) {
@@ -15,9 +16,28 @@ export async function run(input) {
     document.body.append(frame);
     const w = frame.contentWindow;
     w.Date.now = () => 1800000000000 + time();
-    w.RTCPeerConnection = net.Connection;
-    let receive;
-    w.chrome.runtime = {getManifest: () => manifest, onMessage: {addListener: fn => { receive = fn; }}};
+    const connection = document.createElement('iframe');
+    document.body.append(connection);
+    const hub = connection.contentWindow;
+    hub.Date.now = w.Date.now;
+    hub.RTCPeerConnection = net.Connection;
+    let receive, port, toHub;
+    hub.eval(`(${fixture})`)(clock, skew);
+    // Replaces offscreen.js. Real window messages would run outside the virtual clock.
+    const parent = {postMessage(data) { if (data.kind === 'message') port.postMessage(data.message); }};
+    const toFrame = data => toHub({source: parent, data});
+    hub.eval(`(function (window, location) {${script}\n})`)({parent, addEventListener: (_, fn) => { toHub = fn; },
+      setTimeout: hub.setTimeout, setInterval: hub.setInterval}, {search: '?version=' + manifest.version});
+    w.chrome.runtime = {
+      getManifest: () => manifest, onMessage: {addListener: fn => { receive = fn; }}, sendMessage: async () => true,
+      connect() {
+        const link = channel();
+        port = link.hub;
+        toFrame({kind: 'connect', port: 1, tab: 1});
+        port.onMessage.addListener(message => toFrame({kind: 'message', port: 1, message}));
+        return link.tab;
+      },
+    };
     w.eval(`(${fixture})`)(clock, skew);
     const sim = w.createSim(options);
     w.eval(bundle);
@@ -36,7 +56,7 @@ export async function run(input) {
       if (state.phase !== expected) throw Error(state.error || state.phase);
       return state.code;
     }
-    sides.push({name, frame, sim, send, code, inserted: options.inserted});
+    sides.push({name, frame, connection, sim, send, code, inserted: options.inserted});
   }
   const fail = failure => ({failure, time: time(), intents, history: history.slice(-8), calls: sides.map(s => s.sim.log.slice(-6))});
   try {
@@ -123,6 +143,6 @@ export async function run(input) {
     return {history, calls: sides.map(s => s.sim.log)};
   } finally {
     port1.close(); port2.close();
-    for (const s of sides) s.frame.remove();
+    for (const s of sides) { s.frame.remove(); s.connection.remove(); }
   }
 }

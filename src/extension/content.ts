@@ -3,11 +3,16 @@ import { probe, video } from '../adapters/peacock/dom';
 import { currentStream } from '../adapters/peacock/track';
 import { diagnostics } from '../diagnostics/probe';
 import { note } from '../diagnostics/report';
+import { keepAwake } from './awake';
 import { overlay } from './overlay';
 import { createParty, type PairAction } from './session';
+import type { WorkerRequest } from './worker';
 
 const recorder = diagnostics(probe);
-const party = createParty({video: currentStream, contentId, ready: peacockReady, attach: peacockPlayer, trace, unexplainedPause});
+const party = createParty({video: currentStream, contentId, ready: peacockReady, attach: peacockPlayer, trace, unexplainedPause, keepAwake}, async create => {
+  const request: WorkerRequest = {action: create ? 'create' : 'find'};
+  return await chrome.runtime.sendMessage(request) ? chrome.runtime.connect() : undefined;
+});
 export type Status = ReturnType<typeof recorder.status>;
 export type Action = 'status' | 'start' | 'stop' | 'export';
 
@@ -19,6 +24,8 @@ let ended = 0;
 setInterval(() => {
   const status = party.status();
   if (status.phase === 'idle' && !paired) return;
+  // The party ended while the page was reloading.
+  if (status.phase === 'closed' && status.error && !last) paired = true;
   const now = performance.now();
   const key = [status.phase, 'away' in status && status.away ? 'away' : '', status.sync, status.ad, status.lost ? 'no video' : '',
     status.syncError, 'error' in status ? status.error : ''].filter(Boolean).join(' | ');
@@ -60,4 +67,7 @@ chrome.runtime.onMessage.addListener((action, _sender, reply) => {
   handle(action).then(reply, error => reply({failure: error.message}));
   return true;
 });
-window.addEventListener('pagehide', () => party.close('Player tab navigated away'));
+// The next page continues the party.
+window.addEventListener('pagehide', party.save);
+// Chrome closes the port of a page that it keeps for the back button.
+window.addEventListener('pageshow', event => { if (event.persisted) party.reconnect(); });

@@ -37,6 +37,9 @@ test('a direct connection between two independent profiles persists after the pa
     await expect(host.locator('#status')).toHaveText('Invitation ready');
     const offer = await host.inputValue('#code');
     expect(offer).toMatch(/^COPLAY1:/);
+    // Chrome hides local addresses from websites, but not from extension pages.
+    const {sdp} = JSON.parse(inflateSync(Buffer.from(offer.slice(8), 'base64url')));
+    for (const line of sdp.match(/^a=candidate:.*typ host/gm)) expect(line).toMatch(/ [0-9a-f-]{36}\.local /);
     await host.click('#copy');
     await expect(host.locator('#copy')).toHaveText('Copied');
     await reject(guest, offer.slice(0, -10), 'incomplete');

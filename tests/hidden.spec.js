@@ -14,6 +14,9 @@ async function browser(port) {
   const data = mkdtempSync(join(tmpdir(), 'coplay-'));
   const child = spawn(executablePath, ['--headless=new', '--mute-audio', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0',
     `--user-data-dir=${data}`, ...extensionArgs,
+    // Chrome runs the timers of a page that was hidden for five minutes only once per minute. Apply
+    // this after five seconds.
+    '--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/5',
     '--ignore-certificate-errors', `--host-resolver-rules=MAP www.peacocktv.com 127.0.0.1:${port}`, '--autoplay-policy=no-user-gesture-required',
     'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
   const address = await new Promise(done => {
@@ -47,7 +50,7 @@ async function browser(port) {
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
 test('stays in sync while one tab is hidden for minutes', async ({}, info) => {
-  const minutes = Number(process.env.HIDDEN ?? 1);
+  const minutes = Number(process.env.HIDDEN ?? 2);
   test.setTimeout(minutes * 60000 + 120000);
   const file = name => info.outputPath(name);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=test', '-keyout', file('key'), '-out', file('cert')], {stdio: 'ignore'});

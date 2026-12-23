@@ -184,3 +184,45 @@ test('pairing during an ad waits for the ad to end, then starts automatically', 
     await Promise.all([a.close(), b.close()]);
   }
 });
+
+test('the party continues after either tab reloads and after a tab is closed and opened again', async () => {
+  test.setTimeout(120000);
+  const [a, b] = await Promise.all([profile(), profile()]);
+  try {
+    const [host, guest] = await Promise.all([watch(a, fixture(media, 1000)), watch(b, fixture(media, 1000))]);
+    const sides = [host, guest];
+    await connect(host, guest);
+    await synced(sides, 'In sync · paused');
+    await pick(host, 30);
+    await expect.poll(async () => (await at(guest, 1000)).content).toBeGreaterThan(29);
+    await synced(sides, 'In sync · paused');
+    // The simulated page loads paused at 0.
+    for (const side of sides) {
+      await side.page.reload();
+      for (const s of sides) await expect.poll(async () => Math.abs((await at(s, 1000)).content - 30), {timeout: 15000}).toBeLessThan(1);
+      await synced(sides, 'In sync · paused');
+    }
+    await native(guest, 'play');
+    await synced(sides, 'In sync · playing');
+    for (const side of sides) {
+      const before = (await at(side, 1000)).content;
+      await side.page.reload();
+      await expect.poll(async () => { const s = await at(side, 1000); return !s.paused && s.content > before - 1; }, {timeout: 15000}).toBe(true);
+      await synced(sides, 'In sync · playing');
+      expect(await apart(host, guest, 1000, 1000)).toBeLessThan(0.3);
+    }
+    await native(host, 'pause');
+    await synced(sides, 'In sync · paused');
+    const {content} = await at(host, 1000);
+    const url = guest.page.url();
+    const next = await b.newPage();
+    await next.route('**/*', route => route.fulfill({contentType: 'text/html', body: fixture(media, 1000)}));
+    await guest.page.close();
+    await expect(host.pair.locator('#sync')).toHaveText(/^Waiting for the other player/, {timeout: 10000});
+    await next.goto(url);
+    await synced([host], 'In sync · paused');
+    expect(Math.abs((await at({page: next}, 1000)).content - content)).toBeLessThan(0.3);
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});

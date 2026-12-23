@@ -7,6 +7,7 @@ import { scheduler } from './clock.js';
 import { installSim } from './peacock-sim.js';
 import { model } from './sim/model.js';
 import { network } from './sim/network.js';
+import { channel } from './sim/port.js';
 import { run } from './sim/world.js';
 import { adMap, scenario, shrink } from './sim/scenario.js';
 
@@ -26,10 +27,11 @@ async function harness(page, trusted = false) {
   await page.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<body></body>'}));
   await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
   await page.evaluate(data => { Object.assign(window, data); }, {
-    bundle: (await readFile('build/extension/content.js', 'utf8')).replace(/(\w+)\.isTrusted/g, trusted ? '($1.fake||$1.isTrusted)' : '$&'), fixture: installSim.toString(),
+    bundle: (await readFile('build/extension/content.js', 'utf8')).replace(/(\w+)\.isTrusted/g, trusted ? '($1.fake||$1.isTrusted)' : '$&'), script: await readFile('build/extension/connection.js', 'utf8'),
+    fixture: installSim.toString(),
     manifest: JSON.parse(await readFile('build/extension/manifest.json', 'utf8')),
   });
-  await page.addScriptTag({content: `${scheduler}\n${network}\n${model}`});
+  await page.addScriptTag({content: `${scheduler}\n${network}\n${channel}\n${model}`});
   return async input => {
     const result = await page.evaluate(run, input);
     expect(errors).toEqual([]);

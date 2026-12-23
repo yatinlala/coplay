@@ -1,4 +1,3 @@
-import type { Transport } from '../sync/contracts.ts';
 import { decode, encode, lifetime, type Bundle } from './bundle.ts';
 import { note } from '../diagnostics/report.ts';
 
@@ -28,8 +27,9 @@ export class Peer {
   private pc: RTCPeerConnection;
   private servers: RTCIceServer[];
   private allowRelay: boolean;
+  private version: string;
   private channel?: RTCDataChannel;
-  private session: string = crypto.randomUUID();
+  session: string = crypto.randomUUID();
   private secret = crypto.randomUUID();
   private remoteSecret?: string;
   private finishGathering?: () => void;
@@ -40,24 +40,25 @@ export class Peer {
   private revived = 0;
   private originalSdp = '';
   private sent = 0;
-  private run = 0; // Counts restarts, so that messages from an earlier engine are discarded.
+  run = 0; // Counts restarts, so that messages from an earlier engine are discarded.
   private verified = false;
   private phase: 'gathering' | 'offer' | 'answer' | 'connecting' | 'connected' | 'closed' = 'gathering';
   private code = '';
   private path = '';
   private rtt?: number;
   private error = '';
-  private receive?: (text: string) => void;
-  private lost?: () => void;
+  // Called when a value of status() may have changed.
+  onstatus?: () => void;
+  onreceive?: (run: number, text: string) => void;
   // Called when the connection is established or the other side requests a resync.
   onsync?: () => void;
   // Called when messages arrive again after an interruption. Messages are delayed by
   // an interruption but never lost.
   onreturn?: () => void;
-  onclose?: () => void;
 
-  constructor(localOnly: boolean, relay?: Relay) {
+  constructor(localOnly: boolean, version: string, relay?: Relay) {
     if (localOnly && relay) throw new Error('Local testing cannot use TURN');
+    this.version = version;
     this.allowRelay = !!relay;
     this.servers = localOnly ? [] : [{urls: 'stun:stun.l.google.com:19302'}];
     if (relay?.server) this.servers.push(relay.server);
@@ -85,22 +86,14 @@ export class Peer {
   }
 
   // Engine messages share the channel with the handshake and the heartbeat.
-  transport(): Transport {
-    return {
-      session: this.session,
-      send: text => {
-        if (this.phase === 'connected' && this.channel!.readyState === 'open') this.channel!.send(this.run + text);
-      },
-      subscribe: (receive, lost) => {
-        this.receive = receive;
-        this.lost = lost;
-        return () => { this.receive = this.lost = undefined; };
-      },
-    };
+  send(run: number, text: string) {
+    if (run === this.run && this.phase === 'connected' && this.channel?.readyState === 'open') this.channel.send(run + text);
   }
 
   requestSync() {
-    if (this.phase === 'connected') this.channel!.send(`sync:${++this.run}`);
+    if (this.phase !== 'connected' || this.channel?.readyState !== 'open') return false;
+    this.channel.send(`sync:${++this.run}`);
+    return true;
   }
 
   private timeout(ms: number, reason: string) {
@@ -119,8 +112,7 @@ export class Peer {
     clearInterval(this.heartbeat);
     this.pc.close();
     this.finishGathering?.();
-    this.lost?.();
-    this.onclose?.();
+    this.onstatus?.();
   }
 
   async start(invite?: Bundle, tries = 0): Promise<void> {
@@ -160,20 +152,22 @@ export class Peer {
       this.pc = this.open();
       return this.start(invite, tries + 1);
     }
-    const code = await encode({session: this.session, secret: this.secret, created: Date.now(), version: chrome.runtime.getManifest().version, type: role, sdp});
+    const code = await encode({session: this.session, secret: this.secret, created: Date.now(), version: this.version, type: role, sdp});
     if (this.phase === 'closed') return;
     this.code = code;
     this.phase = role;
+    this.onstatus?.();
     this.timeout(lifetime, 'Pairing timed out');
   }
 
   async accept(text: string) {
-    const answer = await decode(text, 'answer', this.allowRelay);
+    const answer = await decode(text, 'answer', this.version, this.allowRelay);
     if (answer.session !== this.session) throw new Error('Answer belongs to another invitation');
     if (this.phase !== 'offer') throw new Error('Not waiting for an answer');
     this.phase = 'connecting';
     this.code = '';
     this.remoteSecret = answer.secret;
+    this.onstatus?.();
     this.timeout(30000, this.noPath());
     try {
       await this.pc.setRemoteDescription(answer);
@@ -252,17 +246,17 @@ export class Peer {
         } else if (this.away) {
           this.away = false;
           note('link back');
+          this.onstatus?.();
           this.onreturn?.();
         }
       } else if (typeof data === 'string' && /^sync:\d{1,9}$/.test(data)) {
         const run = Number(data.slice(5));
         if (run <= this.run) return; // Both sides requested a resync at the same time.
         this.run = run;
-        this.lost?.();
         if (this.phase === 'connected') this.onsync?.();
       } else if (typeof data === 'string' && /^\d{1,9}\{/.test(data)) {
         const start = data.indexOf('{');
-        if (Number(data.slice(0, start)) === this.run) this.receive?.(data.slice(start)); // Without a running engine, the message is discarded.
+        if (Number(data.slice(0, start)) === this.run) this.onreceive?.(this.run, data.slice(start)); // Without a page, the message is discarded.
       } else this.close('Unexpected peer message');
     };
   }
@@ -280,6 +274,7 @@ export class Peer {
       if (this.phase === 'closed') return;
       if (path && path !== this.path) note(`path ${path}`);
       this.path = path ?? this.path;
+      this.onstatus?.();
       if (!this.sent && this.path) {
         this.sent = performance.now();
         this.channel!.send('ping');

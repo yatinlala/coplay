@@ -24,8 +24,10 @@ Both people need the **same version** of Coplay and their own Peacock login.
    host pastes the answer and clicks **Connect**. Leave **Local test only**
    unchecked.
 4. Use Peacock's own controls. While Coplay waits, it displays the reason over the
-   video. Closing the pairing window does not end the party. Reloading or closing
-   the Peacock tab ends it, and so does closing the laptop's lid.
+   video. Closing the pairing window does not end the party. If you reload the
+   Peacock tab, the other player waits and both continue where they were. If you close
+   the tab, open the episode in a new tab within four minutes to continue. Closing Chrome,
+   reloading the extension or closing the laptop's lid ends the party.
 
 ### Connection
 
@@ -123,8 +125,8 @@ The browser tests use the Chromium from `flake.nix`:
 - `tests/party.spec.js` and `tests/pair.spec.js` run two packaged extensions with
   real WebRTC on a simulated Peacock page with ads.
 - `tests/hidden.spec.js` hides the tab on one side without Playwright's visibility
-  overrides. `HIDDEN=14` covers the stricter throttling that Chrome applies after
-  five minutes.
+  overrides. It shortens the time after which Chrome runs the timers of a hidden page only once
+  per minute. `HIDDEN=14` tests for 14 minutes.
 - `npm run test:network` places each browser in its own home network behind a NAT
   router. It covers delay, packet loss, interrupted links, Wi-Fi loss, blocked direct
   paths and the TURN backup. It requires Linux, but not root.
@@ -137,6 +139,15 @@ and start at a deadline on the host's clock. Every two seconds the guest compare
 positions. It corrects a difference of up to 0.5 s by playing 8% faster or slower,
 and a larger difference by seeking. `src/sync/contracts.ts` defines the player,
 clock and transport interfaces.
+
+The connection belongs to an offscreen document of the extension, not to the Peacock tab, so it
+survives when the page reloads. `src/extension/hub.ts` holds the last committed state of the party,
+which the new page restores. The hub runs in a sandboxed frame, because Chrome would otherwise put
+local network addresses into the pairing codes and bind the connection to one network interface. The
+tab keeps a data channel to itself during a party, which exempts it from the slow timers that Chrome
+applies to hidden pages. A
+service worker creates the offscreen document. The extension requires the `offscreen` permission and
+Chrome 116 or later.
 
 ## Record a player trace
 
