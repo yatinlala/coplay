@@ -47,6 +47,37 @@ test('the page script passes only break times to the content script and leaves r
   }
 });
 
+test('the page script preserves the native method and handles a reused request once', async () => {
+  const context = await profile();
+  try {
+    const page = await context.newPage();
+    await page.route('**/*', route => route.request().url().endsWith('.psf')
+      ? route.fulfill({contentType: 'application/vnd.psf+json', body: JSON.stringify(files['/one.psf'])})
+      : route.fulfill({contentType: 'text/html', body: '<iframe></iframe>'}));
+    await page.goto('https://www.peacocktv.com/watch/playback/vod/test');
+    const result = await page.evaluate(async () => {
+      const {open} = XMLHttpRequest.prototype, published = [];
+      const native = document.querySelector('iframe').contentWindow.XMLHttpRequest.prototype.open;
+      const describe = f => [f.name, f.length, Function.prototype.toString.call(f).replace('open', ''), 'prototype' in f];
+      let error;
+      try { open.call({}, 'GET', '/'); } catch (e) { error = e.message; }
+      document.addEventListener('coplay-maps', e => published.push(JSON.parse(e.detail).length));
+      const request = new XMLHttpRequest();
+      for (let i = 0; i < 3; i++) {
+        request.open('GET', '/none.psf');
+        request.open('GET', '/one.psf');
+        await new Promise(done => { request.onloadend = done; request.send(); });
+      }
+      return {wrapped: describe(open), native: describe(native), error, published};
+    });
+    expect(result.wrapped).toEqual(result.native);
+    expect(result.error).toContain('Illegal invocation');
+    expect(result.published).toEqual([1, 2, 3]);
+  } finally {
+    await context.close();
+  }
+});
+
 test('the packaged content script receives the ad map of the current video', async ({}, info) => {
   const clip = info.outputPath('clip.webm');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=16x16:rate=5:duration=20', '-c:v', 'libvpx', clip]);

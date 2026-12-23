@@ -410,6 +410,39 @@ test('an ad that stalls does not change the length of its break', async ({page, 
   }
 });
 
+test('a break whose ads are missing from the map is not controlled before its countdown appears', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map lists ads.');
+  for (const late of [300, 900]) for (const how of ['seek', 'cue', 'pick']) for (const to of [100, 101, 200]) {
+    const r = await page.evaluate(async ([late, how, to]) => {
+      const b = await begin({at: 50, playing: true, late, lengthsAfter: 1e9, breaks: [{at: 100, length: 60.06}]});
+      if (how === 'pick') b.sim.user.pick(to); else b.player[how](to + .4, true);
+      await b.run(20000);
+      return b.end();
+    }, [late, how, to]);
+    const when = `${how} ${to}, countdown after ${late} ms`;
+    expect.soft(r.error).toBeUndefined(); expect.soft(r.bad, when).toEqual([]); expect.soft(r.violations, when).toEqual([]);
+    expect.soft(r.intents).toEqual(how === 'pick' ? [{action: 'seek', position: to}] : []);
+  }
+});
+
+test('a map with a break that Peacock does not play is discarded', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map lists breaks.');
+  const r = await page.evaluate(async () => {
+    trace.length = 0;
+    const create = createSim;
+    window.createSim = options => {
+      const sim = create(options);
+      document.dispatchEvent(new CustomEvent('coplay-maps', {detail: JSON.stringify([{id: 1000, duration: 599.539, breaks: [{at: 100, ads: [30.03]}]}])}));
+      return sim;
+    };
+    const b = await begin({at: 98, playing: true});
+    await b.run(60000);
+    return b.end({discarded: trace.some(line => line.includes('map discarded'))});
+  });
+  expect(r.error).toBeUndefined(); expect(r.bad).toEqual([]); expect(r.violations).toEqual([]);
+  expect(r.discarded).toBe(true);
+});
+
 test('a discarded map produces no further seek intents', async ({page, mapped}) => {
   test.skip(!mapped, 'Only the ad map can be discarded.');
   const r = await page.evaluate(async () => {

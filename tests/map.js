@@ -144,3 +144,24 @@ for (const at of [424.507, 991.199, 1234.108, 150, 150.98, 150.7, 150.1]) {
     }
   });
 }
+
+test('a seek stops at a break whose ads are still missing', () => {
+  const timeline = new Timeline({...map, breaks: map.breaks.map(({at}) => ({at}))});
+  assert.equal(timeline.land(600, 424.517), 'break');
+  assert.equal(timeline.land(600, 600), 'content');
+  timeline.update(map);
+  assert.equal(timeline.land(600, 424.517), 'break');
+  assert.ok(timeline.locate(424.6).ad);
+});
+
+test('many ads of different lengths do not block the page', () => {
+  const ads = [31.231, 57.914, 12.377, 44.843, 71.519, 23.681, 8.293, 65.177, 38.459, 19.841, 50.063];
+  const timeline = new Timeline({id: 1, duration: 600, breaks: [100, 200, 300].map(at => ({at, ads}))});
+  const length = ads.reduce((a, b) => a + b);
+  assert.ok(timeline.enter(100, false));
+  assert.ok(timeline.enter(200 + length, false));
+  const start = performance.now();
+  assert.equal(timeline.land(250, 5000), undefined);
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(timeline.land(250, 250 + 2 * length), 'content');
+});

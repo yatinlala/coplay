@@ -158,7 +158,10 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     } else if (ad && contentSlider() && !video.seeking) {
       ad.over ??= now();
       // Peacock seeks to the landing position shortly after the ad ends.
-      const landed = ad.landing === undefined || Math.abs(timeline.locate(video.currentTime).position - ad.landing) < 1.6;
+      // If the ads of a break are missing from the map, only its countdown shows that it
+      // plays, up to 0.9 s after its start.
+      const at = timeline.locate(video.currentTime).position;
+      const landed = (ad.landing === undefined || Math.abs(at - ad.landing) < 1.6) && !timeline.unplayed(at - 1, at);
       if (now() - ad.over > (landed ? 250 : 2500)) leaveAd();
     }
     if (ad) {

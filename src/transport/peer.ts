@@ -129,7 +129,8 @@ export class Peer {
     if (invite) {
       this.session = invite.session;
       this.remoteSecret = invite.secret;
-      await this.pc.setRemoteDescription(invite);
+      // The message of the browser quotes the invalid line, which can contain an address.
+      await this.pc.setRemoteDescription(invite).catch(() => { throw new Error('Invalid invitation description'); });
       this.originalSdp = invite.sdp;
     } else {
       this.attach(this.pc.createDataChannel('coplay-v1'), false);

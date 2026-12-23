@@ -10,7 +10,7 @@ let source = '';
 let used = -1; // the map of the previous video
 let timeline: Timeline | undefined;
 let stream: object | null = null;
-let unexplained = -1; // the time since which the countdown has contradicted the map
+let unexplained = -1; // the time since which the player has contradicted the map
 
 function valid(map: any): map is AdMap {
   const number = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
@@ -57,12 +57,19 @@ function follow() {
   if (countdown()) {
     const seconds = countdownSeconds();
     if (timeline.enter(video.currentTime, true) && (seconds === undefined || timeline.confirm(video.currentTime, seconds))) unexplained = -1;
-    else if (unexplained < 0) unexplained = performance.now();
-    else if (performance.now() - unexplained > 3000) abandon();
+    else contradict();
   } else {
-    unexplained = -1;
     if (slider()) timeline.enter(video.currentTime, false, video.paused);
+    // Peacock removes the scrubber during an ad, so a listed break that plays with a
+    // scrubber and without a countdown is content.
+    if (slider() && !video.paused && timeline.locate(video.currentTime).ad) contradict();
+    else unexplained = -1;
   }
+}
+
+function contradict() {
+  if (unexplained < 0) unexplained = performance.now();
+  else if (performance.now() - unexplained > 3000) abandon();
 }
 setInterval(follow, 50);
 

@@ -45,17 +45,23 @@ function publish() {
   document.dispatchEvent(new CustomEvent('coplay-maps', {detail: JSON.stringify(plain)}));
 }
 
-const {open} = XMLHttpRequest.prototype;
-XMLHttpRequest.prototype.open = function(this: XMLHttpRequest, ...args: unknown[]) {
-  this.addEventListener('load', () => {
-    try {
-      const type = this.getResponseHeader('content-type') ?? '';
-      if (!type.includes('psf+json') && !/\/ads\.json(\?|$)/.test(this.responseURL)) return;
-      const {response} = this;
-      if (add(typeof response === 'string' ? JSON.parse(response)
-        : response instanceof ArrayBuffer ? JSON.parse(new TextDecoder().decode(response)) : response)) publish();
-    } catch { /* An unknown format is equivalent to a missing map. */ }
-  });
-  return Reflect.apply(open, this, args);
-} as typeof open;
+function read(this: XMLHttpRequest) {
+  try {
+    const type = this.getResponseHeader('content-type') ?? '';
+    if (!type.includes('psf+json') && !/\/ads\.json(\?|$)/.test(this.responseURL)) return;
+    const {response} = this;
+    if (add(typeof response === 'string' ? JSON.parse(response)
+      : response instanceof ArrayBuffer ? JSON.parse(new TextDecoder().decode(response)) : response)) publish();
+  } catch { /* An unknown format is equivalent to a missing map. */ }
+}
+
+// A proxy keeps the name, length and source text of the native method. A page can open one
+// request several times, but the same listener is added only once.
+XMLHttpRequest.prototype.open = new Proxy(XMLHttpRequest.prototype.open, {
+  apply(open, request: XMLHttpRequest, args) {
+    const result = Reflect.apply(open, request, args);
+    request.addEventListener('load', read);
+    return result;
+  },
+});
 document.addEventListener('coplay-maps-request', publish);

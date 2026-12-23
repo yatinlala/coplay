@@ -79,7 +79,8 @@ episodes of a series and one movie:
   displayed the target. This also affects seeks by the user, so the adapter completes them.
 
 If the map is missing, invalid or contradicts the player, the adapter discards it and measures
-positions instead.
+positions instead. The player contradicts the map if a countdown matches no listed break, or if
+a listed break plays for 3 s with a scrubber and without a countdown.
 
 ## Ad breaks and player replacement
 

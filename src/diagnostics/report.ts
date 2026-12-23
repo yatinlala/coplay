@@ -8,10 +8,11 @@ export function note(what: string) {
   if (events.length > limit) events.splice(0, limit / 4);
 }
 
-// Browser error messages can contain their input.
+// Browser error messages can contain their input. IPv4 addresses are removed first, because
+// an IPv6 address can end with one.
 const private_ = [
-  /(?<![\w:])::[a-f\d:]+/gi, /(?:COPLAY|FINGER)1:[\w-]+/g, /https?:\/\/\S+/g, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\.local)?\b/gi,
-  /\b\d{1,3}(?:\.\d{1,3}){3}\b/g, /\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|(?:[0-9a-f]{1,4}:)+:[0-9a-f:]+/gi,
+  /\b\d{1,3}(?:\.\d{1,3}){3}\b/g, /(?<![\w:])::[a-f\d:]+/gi, /(?:COPLAY|FINGER)1:[\w-]+/g, /https?:\/\/\S+/g, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\.local)?\b/gi,
+  /\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|(?:[0-9a-f]{1,4}:)+:[0-9a-f:]+/gi,
 ];
 export const redact = (text: string) => private_.reduce((rest, found) => rest.replace(found, '[removed]'), text);
 

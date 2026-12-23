@@ -8,10 +8,16 @@ const guard = 0.92;
 
 const sum = (ads: number[]) => ads.reduce((total, ad) => total + ad, 0);
 
-// Returns the possible lengths of a break if any of its listed ads can be omitted.
+// Returns the possible lengths of a break if any of its listed ads can be omitted. The
+// number of lengths can double with every ad, and `land` combines those of two breaks. A
+// list with too many is searched only for the complete break, because the search blocks
+// the page.
 function lengths(ads: number[]) {
   let found = [0];
-  for (const ad of ads) found = [...new Set([...found, ...found.map(length => Math.round((length + ad) * 1000) / 1000)])];
+  for (const ad of ads) {
+    found = [...new Set([...found, ...found.map(length => Math.round((length + ad) * 1000) / 1000)])];
+    if (found.length > 128) return [sum(ads)];
+  }
   return found.filter(length => length > 0);
 }
 
@@ -119,23 +125,25 @@ export class Timeline {
   // Interprets the raw position after a scrubber seek to a whole second. The seek lands
   // exactly there or stops at an unplayed break. If neither matches, a listed ad was
   // omitted, so other lengths are tried, first for breaks without a confirmed length.
-  // Landings are exact, whereas stops vary by a few hundredths of a second.
+  // Landings are exact, whereas stops vary by a few hundredths of a second. A seek also
+  // stops at a break whose ads are still missing. That break is not marked as played,
+  // because its length would then be final.
   land(second: number, raw: number): 'content' | 'break' | undefined {
     const played = this.breaks.filter(b => b.earlier);
     const open = played.filter(b => !b.confirmed).slice(-2);
     const lands = () => {
       // A target exactly at the start of an unplayed break is its ad.
-      if (this.breaks.some(b => !b.earlier && b.length && Math.abs(b.at - second) < 0.02)) return false;
+      if (this.breaks.some(b => !b.earlier && b.length !== 0 && Math.abs(b.at - second) < 0.02)) return false;
       const snapped = this.breaks.find(b => b.earlier && second < b.at && second > b.at - guard)?.at ?? second;
       return Math.abs(snapped + this.offset(snapped) - raw) < 0.01;
     };
-    const stop = () => this.breaks.find(b => !b.earlier && b.length && b.at <= second && Math.abs(b.at + this.offset(b.at) - raw) < 0.06);
+    const stop = () => this.breaks.find(b => !b.earlier && b.length !== 0 && b.at <= second && Math.abs(b.at + this.offset(b.at) - raw) < 0.06);
     this.landed = raw;
     if (this.fit(open, lands)) return 'content';
     let stopped: Break | undefined;
     if (this.fit(open, () => !!(stopped = stop())) && stopped) {
       this.landed = undefined;
-      this.play(stopped);
+      if (stopped.length) this.play(stopped);
       return 'break';
     }
     if (this.fit(played.slice(-2), lands)) return 'content';

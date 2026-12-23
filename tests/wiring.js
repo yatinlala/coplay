@@ -339,3 +339,20 @@ test('the guest sends no heartbeat until the host confirms its greeting', async 
   assert.equal(host[1], 'ping');
   assert.equal(guest[1], 'pong');
 });
+
+test('a report on an invalid invitation does not quote the invitation', async () => {
+  const w = await wiring();
+  const {code} = await w.host.send({action: 'disconnect'}).then(() => w.host.send({action: 'create', localOnly: true, text: ''}))
+    .then(async () => { for (;;) { const state = await w.host.status(); if (state.code) return state; await new Promise(done => realTimeout(done, 1)); } });
+  await w.guest.send({action: 'disconnect'});
+  // Chrome quotes the line that it cannot parse.
+  RTCPeerConnection.prototype.setRemoteDescription = async () => {
+    throw new Error('Failed to parse SessionDescription. a=candidate:1 1 udp 1 home.example.org 99999 typ host Invalid port');
+  };
+  await w.guest.send({action: 'join', localOnly: true, text: code});
+  await new Promise(done => realTimeout(done, 10));
+  const report = await w.guest.send({action: 'report'});
+  assert.equal(report.state.phase, 'closed');
+  assert.equal(report.state.error, 'Invalid invitation description');
+  assert.doesNotMatch(JSON.stringify(report), /example|candidate/);
+});
