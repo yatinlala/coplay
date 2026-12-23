@@ -14,6 +14,8 @@ const { synchronize } = await import(process.env.ENGINE ? pathToFileURL(resolve(
 export function world({ skew = 0, origin = 0, latency = () => 40, playing = false, seekDelay = () => 100, hidden = '' } = {}) {
   const {now, after, advance} = scheduler();
   const violations = [], log = [];
+  // Controls in the order in which the host accepts them, starting with its initial state.
+  const accepted = [];
 
   function video(name) {
     let position = 20, since = 0, listener, buffers = 0, seeking = 0, left = 0, rate = 1, slow = 0, broken = false;
@@ -57,6 +59,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
         if (p.phase === 'ad' && action === 'seek') return false;
         log.push(`${now() | 0} ${name} user ${action} ${to ?? ''}`);
         if (action === 'seek') move(to); else { freeze(); p.playing = action === 'play'; }
+        if (name === 'host' && listener) accepted.push({action, position: to});
         listener?.(action === 'seek' ? {action, position: to} : {action});
         return true;
       },
@@ -118,7 +121,10 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
         const m = JSON.parse(text).message;
         if (!['ping', 'pong', 'quality', 'snapshot'].includes(m.kind)) log.push(`${now() | 0} ${from} > ${JSON.stringify(m)}`);
         busy = Math.max(busy, now() + latency());
-        after(busy - now(), () => link.other.receive?.(text));
+        after(busy - now(), () => {
+          if (m.kind === 'intent' && link.other.receive) accepted.push(m.intent);
+          link.other.receive?.(text);
+        });
       },
     };
     return link;
@@ -126,7 +132,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   const host = video('host'), guest = video('guest');
   host.link = channel('host'); guest.link = channel('guest');
   host.link.other = guest.link; guest.link.other = host.link;
-  host.start = () => { host.engine = synchronize('host', host, host.link, {now: () => now() + origin, after: timers('host')}); };
+  host.start = () => { accepted.push({action: host.playing ? 'play' : 'pause'}); host.engine = synchronize('host', host, host.link, {now: () => now() + origin, after: timers('host')}); };
   guest.start = () => { guest.engine = synchronize('guest', guest, guest.link, {now: () => now() + origin + skew, after: timers('guest')}); };
   // Chrome aligns the timers of a hidden tab to whole seconds after the tab has been
   // silent for some time. MUTED=1 models a muted tab, which never counts as audible.
@@ -142,7 +148,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   }
   const both = [host, guest];
   return {
-    host, guest, both, advance, violations, log, time: () => now(),
+    host, guest, both, accepted, advance, violations, log, time: () => now(),
     drift: () => Math.abs(host.read().position - guest.read().position),
     converged(playing) {
       const [a, b] = both.map(p => p.engine.status());
@@ -174,10 +180,11 @@ async function chaos(seed) {
   const pick = list => list[Math.floor(r(list.length))];
   const base = pick([5, 40, 150, 400]), jitter = pick([0, 30, 200]);
   const slow = pick([80, 300, 2500]);
+  let back = 0; // the end of the current outage
   const w = world({
     hidden: process.env.UNKNOWN !== '0' && seed % 5 === 0 ? pick(['host', 'guest']) : '',
     skew: (r() - 0.5) * 4e6, origin: -r(5e6), playing: r() < 0.5,
-    latency: () => base + r(jitter), seekDelay: () => 30 + r(slow),
+    latency: () => Math.max(base + r(jitter), back - w.time()), seekDelay: () => 30 + r(slow),
   });
   for (const p of w.both) for (let i = r(4); i > 1; i--) p.breaks.push({at: 10 + r(400), length: 200 + r(40000)});
   const weird = process.env.UNKNOWN !== '0' && seed % 2;
@@ -192,12 +199,23 @@ async function chaos(seed) {
     else if (x < 0.85) p.buffer(r(5000));
     else if (x < 0.9) p.drift(r(8) - 4);
     else if (x < 0.93 && weird) p.unknown(r(3000));
+    else if (x >= 0.95) {
+      const ms = 500 + r(12000);
+      w.log.push(`${w.time() | 0} outage ${ms | 0}`);
+      back = Math.max(back, w.time() + ms);
+    }
     await w.advance(r(pick([60, 400, 5000, 20000])));
   }
+  await w.advance(Math.max(0, back - w.time()));
   await settle(w, Number(process.env.QUIET ?? 25000));
   try {
     assert.deepEqual(w.violations, []);
-    w.converged();
+    // Both players must follow the last accepted controls, not only match each other.
+    const mode = w.accepted.findLast(c => c.action !== 'seek').action, last = w.accepted.at(-1);
+    w.converged(mode === 'play');
+    if (last.action === 'seek' && mode === 'pause') {
+      assert.ok(Math.abs(w.host.read().position - last.position) < 0.3, `paused seek ${last.position} was lost`);
+    }
   } catch (e) { e.log = w.log; throw e; }
 }
 

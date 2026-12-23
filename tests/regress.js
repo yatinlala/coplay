@@ -80,3 +80,29 @@ test('waits without a time limit for the other player to start, for example duri
     w.converged(true);
   }
 });
+
+test('drift is corrected soon after a short outage', async () => {
+  let back = 0;
+  const w = world({playing: true, latency: () => Math.max(40, back - w.time())});
+  w.host.start(); w.guest.start();
+  await w.advance(20000);
+  back = w.time() + 4500;
+  await w.advance(5000);
+  w.guest.drift(0.4);
+  await w.advance(12000);
+  w.converged(true);
+  assert.ok(w.drift() < 0.1, `drift ${w.drift()}`);
+});
+
+test('replies delayed by an outage do not affect the round-trip time and jitter', () => {
+  const t = new Timing();
+  const sample = (at, rtt) => t.sample(at, at + rtt / 2, at + rtt / 2, at + rtt);
+  for (let i = 0; i < 6; i++) sample(i * 2000, 80);
+  sample(12000, 4500);
+  sample(14000, 2500);
+  assert.equal(t.rtt, 80);
+  assert.equal(t.jitter, 0);
+  // A connection that remains slower must still be measured.
+  for (let i = 8; i < 20; i++) sample(i * 2000, 600);
+  assert.equal(t.rtt, 600);
+});
