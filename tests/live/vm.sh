@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # vm.sh shot NAME | move X Y | click X Y
-# X and Y are fractions of the screen between 0 and 1. VM is the name of the virtual machine.
+# X and Y are fractions of the screen between 0 and 1. The virtual machine is the one that was
+# specified for "npm run live -- setup".
 set -e
 here=$(dirname "$(realpath "$0")")
-domain="${VM:?Set VM to the name of the virtual machine}"
+domain=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1])).domain' "$here/../../.local/live-vm/config.json")
 V=(virsh -c qemu:///system)
 ev(){ "${V[@]}" qemu-monitor-command "$domain" "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[$1]}}" >/dev/null; }
 axis(){ node -p 'Math.round(process.argv[1] * 32767)' "$1"; }

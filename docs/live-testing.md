@@ -1,91 +1,128 @@
 # Testing on live Peacock
 
-The automated tests use a simulated Peacock. Most surprises came from the real one,
-so `tests/live/` drives real Chrome windows that are signed in to Peacock. These are
-development tools for your own machines and account, not part of the extension.
+The automated tests use a simulated Peacock. Because most unexpected behavior was found
+on the live service, `tests/live/` controls real Chrome windows that are signed in to
+Peacock. These development tools are intended for your own computers and account. They are
+not part of the extension.
 
-**Remote debugging gives full control of that browser**, not just of Peacock. Keep the
-port on loopback, reach other machines only through an SSH tunnel, and turn it off
-afterwards. The scripts only touch Peacock's playback tabs and Coplay's own pages.
+**Remote debugging allows full control of the browser**, not only of Peacock. Keep the port
+on the loopback interface, connect to other computers only through an SSH tunnel, and
+disable remote debugging afterwards. The scripts access only Peacock playback tabs and
+Coplay's own pages.
 
-## Setup
+## Automated virtual machine
+
+These commands run the live tests in a Windows virtual machine under libvirt. They require no
+open virtual machine window and no approval for each connection. Prepare the machine once:
+
+1. Run `npm run live -- setup --share DIR --domain NAME`, where `DIR` is a folder that is shared with
+   Windows and `NAME` is the name of the virtual machine in libvirt.
+2. In Windows, open Terminal as administrator, change to that folder and run
+   the command that `setup` displayed.
+3. Restart Windows. It signs in to the new `coplay` account and opens Chrome.
+4. Sign in to Peacock in that window.
+
+The script creates a standard Windows account without a password and enables automatic sign-in for
+it. Other accounts keep their passwords and PINs. When this account signs in, a scheduled task
+starts Chrome with a separate profile. The script also installs an SSH server that accepts only a
+key from the host computer. The key permits a tunnel to Chrome, but no commands or file access.
+Standby is disabled. Run the script with `-Remove` to remove the account, the task, the access and
+automatic sign-in.
+
+```sh
+npm run live -- up                  # start Windows if necessary and connect
+npm run live -- probe 60 break      # record ad signals for 60 s in .local/live/
+echo 'return peacock().length' | npm run --silent live -- run
+npm run live -- down                # close the test browser and disconnect
+```
+
+`down` shuts Windows down only if `up` started it. Add `--keep` to leave it running or `--shutdown`
+to shut it down in either case, which also closes other programs in Windows. Anyone who can run
+these commands controls the test profile and its Peacock account.
+
+## Manual setup
 
 1. Unpack a build and load it in each Chrome (`chrome://extensions`, Developer mode,
-   **Load unpacked**). Open the same episode, then reload the tab.
-2. Turn on remote debugging at `chrome://inspect/#remote-debugging`. Chrome then
-   listens on `127.0.0.1:9222`, where HTTP `/json/version` gives 404; use the exact
-   WebSocket path in the scripts. It asks **Allow remote debugging?** for every new
-   connection, for about 90 s. The daemon therefore keeps one connection open.
-3. For another machine, forward the port, e.g.
-   `ssh -N -L 127.0.0.1:19224:127.0.0.1:9222 USER@HOST`. Its clock must be right, or
-   Coplay refuses to pair.
+   **Load unpacked**). Open the same episode in both windows, then reload the tabs.
+2. Enable remote debugging at `chrome://inspect/#remote-debugging`. Chrome then listens on
+   `127.0.0.1:9222`. A request to `/json/version` returns 404, so the scripts use the exact
+   WebSocket path. For each new connection, Chrome displays **Allow remote debugging?** for
+   about 90 s. The daemon therefore keeps one connection open.
+3. To use another computer, forward its port, for example with
+   `ssh -N -L 127.0.0.1:19224:127.0.0.1:9222 USER@HOST`. The clocks of both computers must be
+   correct, because Coplay otherwise rejects the pairing codes.
 
-In a copy of the repo after `npm ci`, with Node 24:
+Run the following commands in a copy of the repository after `npm ci`.
 
-**Two windows in one browser** (left and right half, tunnelled to port 19223):
+**Two windows in one browser** (left and right half of the screen, forwarded to port 19223):
 
 ```sh
 cd tests/live
-node daemon.mjs &          # then Allow in Chrome
+node daemon.mjs &          # then select Allow in Chrome
 { echo 'store.id = "EXTENSION_ID";'; cat reload.js; } | python3 cdp.py
 python3 cdp.py < pair.js                      # pairs without the pairing page
 ```
 
-**Two browsers**, one per side:
+**Two browsers**, one for each side:
 
 ```sh
 cd tests/live
 node daemon.mjs 19223 19224 &
-echo "return connect('A')" | python3 cdp.py   # Allow there, then the same for B
+echo "return connect('A')" | python3 cdp.py   # select Allow, then repeat for B
 { echo 'store.ids = ["ID_A", "ID_B"];'; cat two.js; } | python3 cdp.py
 { echo 'store.localOnly = false;'; cat pair.js; } | python3 cdp.py
 ```
 
-On Peacock's page Chrome offers only `.local` names instead of local addresses. A
-virtual machine behind NAT can't look them up. `store.addressB = 'ADDRESS_OF_B'`
-before `pair.js` puts the real one into B's answer. Ordinary pairing is not tested then.
+On Peacock's page, Chrome exposes only `.local` names instead of local addresses. A virtual
+machine behind NAT cannot resolve these names. Set `store.addressB = 'ADDRESS_OF_B'`
+before you run `pair.js` to insert the real address into B's answer. This configuration does
+not test ordinary pairing.
 
-To try a new build, copy it over the unpacked folder and call
-`chrome.runtime.reload()` in Coplay's page. That needs no clicks.
+To test a new build, copy it over the unpacked folder and call `chrome.runtime.reload()` in
+Coplay's page. This requires no clicks.
 
 ## Tests
 
 ```sh
-python3 soak.py SEED 100                      # random controls, ads, outages
+python3 soak.py SEED 100                      # random controls, ads and outages
 python3 long.py NAME 60                       # uninterrupted playback
 ```
 
-- `soak.py` compares positions and, with both windows in one virtual machine
-  (`vm.sh`), the pictures while paused. It saves both adapters' traces when something
-  looks off. Don't run the browser tests meanwhile: a busy machine stutters.
-- `long.py` observes the paired tabs without controlling playback. Use a new run
-  name each time. Per-sample data and a final summary go to `.local/live/NAME.jsonl`.
-  It checks raw playback and video frame progression independently; content drift
-  is still based on Coplay positions because raw times include different ads.
-  A disconnect, 90 seconds without healthy playback outside ads, a ten-minute
-  ad or no measurable playback fails the run. Only `--recover` enables dismissing
-  errors and reopening an episode via a previously configured `store.ep`.
-- The adapter keeps its last 2000 decisions, times and positions only:
-  `return (await store.ask(0, {action: 'trace'})).trace`.
-- Peacock sometimes fails with "Something went wrong" by itself. **Dismiss** brings the
-  video back and Coplay restarts.
-- [Player observations](peacock.md) explain how to interpret raw and content positions.
+- `soak.py` compares positions. If both windows are in one virtual machine (`vm.sh`), it also
+  compares the pictures while paused. When it detects a discrepancy, it saves the traces of
+  both adapters. Do not run the browser tests at the same time, because high load interrupts
+  playback.
+- `long.py` observes the paired tabs without controlling playback. Specify a new run name each
+  time. It writes the samples and a final summary to `.local/live/NAME.jsonl`. It checks the
+  progression of raw time and of video frames independently. Content drift still depends on
+  the positions that Coplay reports, because raw times include different ads. The run fails
+  after a disconnect, 90 seconds without healthy playback outside ads, a ten-minute ad, or if
+  no playback is measurable. Only `--recover` permits the script to dismiss errors and reopen
+  the episode configured in `store.ep`.
+- The adapter keeps its last 2,000 decisions, which contain only times and positions. To read
+  them, run `return (await store.ask(0, {action: 'trace'})).trace`.
+- Peacock sometimes displays "Something went wrong" without an apparent cause. **Dismiss**
+  restores the video, and Coplay restarts synchronization.
+- [The player observations](peacock.md) explain how to interpret raw and content positions.
 
 ## Results
 
-2026-12-19, two browsers on the same local network, one account, one episode. The first
-two lines ran on 0.5.1, the outage test on 0.5.2.
+The tests on 2026-12-19 used two browsers on the same local network, with one account and one
+episode. The first two tests used version 0.5.1, and the outage test used 0.5.2.
 
-- An hour of playback: 54 min in sync, 6 min of ads, no error page. Gap median 0.04 s,
-  99% within 0.16 s, at most 0.44 s.
-- 150 random controls found a paused party that started playing after an outage,
-  because Peacock's new player starts by itself. Fixed in 0.5.2.
-- Network off on one side, 23 s without a link: in sync again 8 s after it returned. About
-  60 shorter drops over 2.5 h recovered as well.
-- A seek to just before the loaded part of a new player hung for good. Fixed in 0.5.3
-  and recreated live twice: it frees itself in about 4 s.
-- Closing the lid ends the pairing: Chrome closes the connection when the computer
-  goes to sleep. 0.5.3 says so. There is no server to exchange new addresses, so only
-  pairing again helps.
+- One hour of playback consisted of 54 minutes in sync and 6 minutes of ads, without an error
+  page. The median difference was 0.04 s, 99% of the samples were within 0.16 s, and the
+  maximum was 0.44 s.
+- 150 random controls revealed that a paused party started playing after an outage, because
+  Peacock's new player starts automatically. Version 0.5.2 fixes this defect.
+- Disabling the network on one side interrupted the connection for 23 s. The party was in sync 8 s
+  after the connection returned. It also recovered from about 60 shorter interruptions over
+  2.5 hours.
+- A seek to a position immediately before the buffered range of a new player hung permanently.
+  Version 0.5.3 fixes this defect. The condition was reproduced live twice, and the player
+  recovered in about 4 s.
+- Closing the lid ends the pairing, because Chrome closes the connection when the computer enters
+  sleep. Version 0.5.3 displays this reason. Without a server to exchange new addresses, the only
+  solution is to pair again.
 
-Not tested yet: two real home networks, and pairing by copying codes between them.
+Two real home networks, and pairing by copying codes between them, have not been tested yet.

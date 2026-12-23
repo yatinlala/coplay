@@ -37,6 +37,10 @@ Coplay is a Chrome extension that synchronizes Peacock playback between two user
 - To run the random sync tests faster, divide the seeds between processes: `START=250 SEEDS=250 node --test tests/fuzz.js`.
 - When a random test fails, report its seed and pin the failure as an explicit regression test.
 - Avoid fixed sleeps. Use virtual time or poll for the condition with a deadline. To verify sustained playback, sample it throughout the interval.
+- Use `npm run live` to test on real Peacock when the user asks for it. See [the live testing guide](docs/live-testing.md). It controls a signed-in browser in a Windows virtual machine that the user may also use for other work. Access only the Coplay test profile and never change account settings. It works only on the computer on which it was set up.
+  - To start the virtual machine, run `npm run live -- up`. Do not open virt-manager.
+  - When you finish testing, always run `npm run live -- down`. It shuts Windows down if `up` started it, and otherwise leaves it running because the user may be using it.
+  - When the user asks you to stop the virtual machine, run `npm run live -- down --shutdown`. This also closes any other programs that are open in Windows.
 
 ## Docs
 
