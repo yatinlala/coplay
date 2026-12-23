@@ -1,5 +1,5 @@
 import type { Intent, Player } from '../../sync/contracts.ts';
-import { contentSlider, countdown, slider } from './dom.ts';
+import { contentSlider, countdown, slider, video as findVideo } from './dom.ts';
 import { note, pausedUnexpectedly } from './log.ts';
 import type { Timeline } from './map.ts';
 import { seekPeacock } from './seek.ts';
@@ -158,7 +158,9 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
 
   function check() {
     if (!current()) {
-      ad = goal = undefined;
+      goal = undefined;
+      // The countdown shows an ad without a map as well.
+      if (!countdown() || findVideo() !== video) ad = undefined;
       return;
     }
     if (inAd()) {
@@ -301,7 +303,7 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
 
   return {
     read() {
-      const phase = !current() ? 'unknown' : ad || inAd() ? 'ad' : contentSlider() ? 'content' : 'unknown';
+      const phase = !current() ? (ad && countdown() ? 'ad' : 'unknown') : ad || inAd() ? 'ad' : contentSlider() ? 'content' : 'unknown';
       return {
         contentId: contentId(), seekLimit: Math.max(0, Math.floor(max) - 1), phase, position: position(), playing: !video.paused,
         ready: !goal && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA,
@@ -322,11 +324,12 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       restore = setTimeout(normalSpeed, Math.abs(seconds) / speedup * 1000);
     },
     cue(target, running) {
-      if (!running) {
+      // If the player is paused during a seek, an ad in between is paused as well and then waits
+      // for the user, although it could play while the party is paused.
+      if (!running && !timeline.unplayed(timeline.locate(video.currentTime).position, Math.min(target, max))) {
         setPlaying(false);
         return moveTo(target);
       }
-      // If the player is paused during a seek, an ad in between is paused as well.
       onToggle();
       if (video.paused) {
         playing = true;

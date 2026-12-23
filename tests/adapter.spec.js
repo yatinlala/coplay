@@ -475,7 +475,6 @@ test('a short seek across an unwatched break does not bypass its ad', async ({pa
       const b = await begin({at, breaks: [{at: 100, length: 15}]});
       b.player.cue(to, playing); await b.run(1000);
       const phase = b.player.read().phase, watched = b.sim.breaks[0].watched;
-      if (!playing) b.sim.user.play();
       await b.content();
       return b.end({phase, watched});
     }, [at, to, playing]);
@@ -534,6 +533,28 @@ test('a cue for a running party pauses at the target', async ({page}) => {
   }
 });
 
+test('a cue for a paused party plays the ad before the target', async ({page, mapped}) => {
+  test.skip(!mapped, 'Without an ad map, the break is unknown until it plays.');
+  for (const to of [120.6, 101.3, 300]) for (const lag of [0, 25]) for (const playing of [false, true]) {
+    const r = await page.evaluate(async ([to, lag, playing]) => {
+      const b = await begin({at: 50, lag, playing, breaks: [{at: 100, length: 30.03}]});
+      b.player.cue(to, false);
+      let stopped = 0;
+      for (let i = 0; i < 45; i++) {
+        await b.run(1000);
+        const s = b.player.read();
+        if (s.phase === 'ad' && !s.playing) stopped++;
+        else if (s.phase === 'content' && s.playing) b.player.pause(); // as the engine does after an ad
+      }
+      return b.end({stopped, watched: b.sim.breaks[0].watched});
+    }, [to, lag, playing]);
+    await test.step(`to ${to} lag ${lag} playing ${playing}`, () => {
+      clean(r, {at: to, within: 1.5});
+      expect.soft([r.stopped, r.watched, r.paused, r.intents], `${to} ${lag} ${playing}`).toEqual([0, true, true, []]);
+    });
+  }
+});
+
 test('a user action is reported even if a command follows before its event', async ({page}) => {
   for (const playing of [false, true]) for (const command of ['pause', 'play', 'cue', 'seek']) {
     const r = await page.evaluate(async ([playing, command]) => {
@@ -558,6 +579,24 @@ test('a button press across an ad is reported if it ends shortly after the break
   expect(Math.abs(r.intents.at(-1).position - 101)).toBeLessThan(1);
 });
 
+test('an ad is still reported after its map was discarded', async ({page, mapped}) => {
+  test.skip(!mapped, 'Only the ad map can be discarded.');
+  // Observed live: a seek near the end during a pause stopped at an ad and the map was discarded.
+  // The user was then told to wait for the ad of the other player instead of pressing play.
+  for (const paused of [true, false]) {
+    const r = await page.evaluate(async paused => {
+      const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 30.03, listed: [47]}]});
+      await b.ad(); if (paused) b.sim.user.pause();
+      await b.run(6000);
+      const during = b.player.read(), real = b.sim.inAd();
+      if (paused) b.sim.user.play();
+      await b.run(40000);
+      return {real, during: [during.phase, during.playing, Math.round(during.position)], after: b.player.read().phase, violations: b.sim.violations};
+    }, paused);
+    expect.soft(r, `paused ${paused}`).toEqual({real: true, during: ['ad', !paused, 100], after: 'unknown', violations: []});
+  }
+});
+
 test('a discarded map produces no further seek intents', async ({page, mapped}) => {
   test.skip(!mapped, 'Only the ad map can be discarded.');
   const r = await page.evaluate(async () => {
@@ -567,7 +606,7 @@ test('a discarded map produces no further seek intents', async ({page, mapped}) 
     await b.run(40000); b.sim.user.pick(300); await b.run(1000);
     return {phase, intents: b.intents};
   });
-  expect(r).toEqual({phase: 'unknown', intents: []});
+  expect(r).toEqual({phase: 'ad', intents: []});
 });
 
 // Random combinations of user controls, commands, breaks and timings. Commands are

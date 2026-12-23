@@ -31,8 +31,9 @@ test('repeated pair, resync and disconnect release player resources', async ({},
       let state;
       await expect.poll(async () => {
         state = await send('inspect');
-        if (state.error || state.syncError) throw Error(state.error || state.syncError);
-        return state[field];
+        if (state.error) throw Error(state.error);
+        // A resync stops both engines for a moment, which is displayed as an error until they restart.
+        return state.syncError || state[field];
       }, {timeout: 15000, intervals: [50, 100]}).toBe(value);
       return state;
     }

@@ -138,4 +138,32 @@ episode. The first two tests used version 0.5.1, and the outage test used 0.5.2.
   sleep. Version 0.5.3 displays this reason. Without a server to exchange new addresses, the only
   solution is to pair again.
 
+The reload test on 2026-12-23 used two windows of one Chrome 159 in the virtual machine, with one
+account and one episode.
+
+- All 22 reloads outside ads restored the party without new codes: reloads of the host, of the guest
+  and of both pages, while playing and while paused. Paused parties remained paused. The five
+  reloads whose steps were recorded returned to sync in 4 to 7 s.
+- After one tab was closed for 8 s, a new tab with the same episode continued the party 6 s after it
+  opened.
+- After the host reloaded during an ad break, both players continued at the position of the
+  preceding seek. This took two minutes, because the host started its ads only after those of the guest.
+- After this was fixed, the test was repeated four times. The ads of both players overlapped, and the
+  party was in sync 93 to 97 s after the seek, with breaks of about 90 s. In two of the four runs,
+  Peacock itself opened the page in the ad, so only the other two test the fix: one reload of the host
+  and one of the guest.
+- When a user sought past a break while the party was paused, the other player played its ad. The ad
+  of the user who sought waited for play.
+- 80 random controls with `soak.py` had a median difference of 7 ms. None of the flagged samples was
+  caused by a wrong position of Coplay, but Peacock displayed an error page twice. After the second one, the party
+  continued 112 s too late, because Peacock's new player started there. A new player now returns to the
+  position of the party. The simulation reproduces the defect. Live, both sides returned to the correct
+  position after the network of one side was disabled until Peacock replaced its player, but Peacock's
+  new player also started close to that position.
+- 120 more random controls had a median difference of 5 ms. The flagged samples were three error pages
+  of Peacock, one timeout while such a page was displayed, and two pictures that differed because of
+  Peacock's controls or a scene cut between two frames.
+
+These tests did not measure a tab that is hidden for a long time or a reload in two separate browsers.
+
 Two real home networks, and pairing by copying codes between them, have not been tested yet.

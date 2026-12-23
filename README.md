@@ -47,7 +47,10 @@ Both people need the **same version** of Coplay and their own Peacock login.
 ### Playback
 
 - Coplay never controls ads. If you seek past a break while paused, Peacock may
-  wait at the ad, sometimes without displaying it. Press play to continue.
+  wait at the ad, sometimes without displaying it. Press play to continue. The other
+  player usually plays its ad immediately and then waits.
+- If Peacock keeps loading after a jump to near the end of an episode, select a
+  position again.
 - If one video has to load, the other waits for up to a minute. Synchronization
   restarts automatically after a longer outage, or when both people open the next
   episode. To restart or end it manually, open Coplay and select **Resync** or
@@ -56,7 +59,7 @@ Both people need the **same version** of Coplay and their own Peacock login.
   playback there may resume a second or two late before it catches up.
 - If Peacock displays "Something went wrong", press **Dismiss**. Synchronization
   restarts automatically. If Peacock returns to the episode list, open the episode
-  again. Reloading the tab also resolves the error, but requires pairing again.
+  again. Reloading the tab also resolves the error, and the party continues.
 
 ### Privacy and reports
 

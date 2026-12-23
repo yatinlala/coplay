@@ -12,13 +12,18 @@ party.
 - S1. The extension never plays, pauses, seeks or adjusts the speed during an actual
   ad. Tests count calls at the player boundary, not only changes of position. A
   hidden pre-ad that ignores scrubber input is a known gap in the old fixture.
+- The extension never leaves a player paused in an ad. A player that is ahead waits in content, before
+  or after an ad. If the extension moves a player past an unplayed break, it starts playback before the
+  seek, also if the party is paused, and pauses the player after the ad. There are three exceptions: the user pauses
+  the ad, the user seeks past a break while the player is paused, and a party that is paused without
+  an ad map, because the adapter then cannot detect a break in advance.
 - S2–S5. Commands never cross parties or episodes. Only the host commits a revision.
   Stale revisions, runs and callbacks cannot supersede newer ones.
 - S6–S9. There are no feedback loops or unbounded queues. A committed pause survives
   recovery unless a later play supersedes it. Teardown prevents further playback
   commands and releases the session's timers, listeners and connection.
-- A page that reloads does not end the party. The state of the new player never replaces the
-  committed play or pause state or position. Only one page controls a party. A party whose tab was
+- A page that reloads does not end the party. The state of a new player, after a reload or after an error
+  page, never replaces the committed play or pause state or position. Only one page controls a party. A party whose tab was
   closed ends after four minutes.
 - S10–S12. Direct-only mode excludes relay candidates. Reports contain no pairing
   credentials. The connection carries only protocol messages, never audio, video or
@@ -55,6 +60,9 @@ starts with the local exchange of codes. Real compression completes before virtu
 starts. Random pairing secrets are opaque and are not part of the replay data. The
 fixture holds the true player state. Browser scheduling, trusted gestures, real ICE, DRM
 and ads on the live service still require independent acceptance tests.
+
+The random sessions in `tests/fuzz.js` record a violation if a command of the engine leaves a player
+paused in an ad. In one of four sessions the players have no ad map.
 
 `tests/wiring.js` simulates page reloads. The timers and messages of a page end with it, as in Chrome,
 and the notification of the offscreen document can arrive after the next page has loaded. Its random

@@ -106,3 +106,57 @@ test('replies delayed by an outage do not affect the round-trip time and jitter'
   for (let i = 8; i < 20; i++) sample(i * 2000, 600);
   assert.equal(t.rtt, 600);
 });
+
+test('a reloaded player watches the ads before the party position while the other player is in an ad', async () => {
+  for (const name of ['host', 'guest']) {
+    const w = world({playing: true});
+    const self = w[name], other = w[name === 'host' ? 'guest' : 'host'];
+    // The other page cannot start its engine during its ad.
+    other.breaks.push({at: 500, length: 50000});
+    other.seek(700);
+    self.breaks.push({at: 500, length: 60000});
+    self.start(true, 700);
+    await w.advance(1000);
+    assert.equal(self.phase, 'ad', name);
+    assert.equal(self.playing, true, name);
+    await w.advance(50000);
+    other.start(true, name === 'host' ? undefined : 700);
+    await w.advance(15000);
+    assert.deepEqual(w.violations, []);
+    w.converged(true);
+    assert.ok(Math.abs(w.host.read().position - 700) < 10, `${name} ${w.host.read().position}`);
+  }
+});
+
+test('a position correction of a paused player does not leave it paused in an ad', async () => {
+  const w = world();
+  w.host.start(); w.guest.start();
+  await w.advance(3000);
+  w.converged(false);
+  w.guest.breaks.push({at: 100, length: 10000});
+  w.guest.link.receive(JSON.stringify({version: 1, session: 'fuzz', content: 'movie', ack: 0,
+    message: {kind: 'snapshot', rev: w.guest.engine.status().rev, at: w.time(), position: 200, playing: false}}));
+  await w.advance(100);
+  assert.equal(w.guest.phase, 'ad');
+  assert.equal(w.guest.playing, true);
+  await w.advance(20000);
+  assert.deepEqual(w.violations, []);
+  w.converged(false);
+});
+
+test('a paused guest pauses again after an ad without waiting for the host', async () => {
+  const w = world();
+  w.host.start(); w.guest.start();
+  await w.advance(3000);
+  w.guest.breaks.push({at: 100, length: 10000});
+  w.guest.link.receive(JSON.stringify({version: 1, session: 'fuzz', content: 'movie', ack: 0,
+    message: {kind: 'pause', rev: w.guest.engine.status().rev + 1, position: 200}}));
+  w.guest.link.receive = () => {}; // The host is unreachable from now on.
+  await w.advance(5000);
+  assert.equal(w.guest.phase, 'ad');
+  assert.equal(w.guest.playing, true);
+  await w.advance(5300);
+  assert.equal(w.guest.phase, 'content');
+  assert.equal(w.guest.playing, false);
+  assert.deepEqual(w.violations, []);
+});

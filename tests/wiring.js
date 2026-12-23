@@ -433,6 +433,32 @@ test('a reload keeps the party, its position and its playing or paused state', a
   }
 });
 
+// Observed live: after an error page, Peacock's new player started 112 s after the position of
+// the party. The broken player reported position 0 before that.
+test('a new player on the same page continues at the position of the party', async () => {
+  for (const name of ['host', 'guest']) for (const playing of [true, false]) for (const autoplay of [true, false]) {
+    const w = await wiring();
+    await w.advance(3000);
+    w.host.user('seek', 300);
+    await w.advance(3000);
+    if (playing) { w.guest.user('play'); await w.advance(3000); }
+    const {position} = w.host.read(), self = w[name], when = JSON.stringify({name, playing, autoplay});
+    Object.assign(self.video, {phase: 'unknown', position: 0, since: now()});
+    await w.advance(1200);
+    self.element = undefined;
+    self.away = true;
+    await w.advance(8000);
+    Object.assign(self.video, {phase: 'content', position: 412, since: now(), playing: autoplay});
+    self.element = {};
+    self.away = false;
+    await w.advance(8000);
+    assert.match(await w.modes(), playing ? /^playing\/playing/ : /^paused\/paused/, when);
+    // The host continues while the guest has no player.
+    if (playing) assert.ok(w.host.read().position > position - 1 && w.host.read().position < position + 18, `${when} ${w.host.read().position}`);
+    near(w, playing ? w.host.read().position : 300);
+  }
+});
+
 test('the other player is paused while a page reloads', async () => {
   for (const name of ['host', 'guest']) {
     const w = await wiring();

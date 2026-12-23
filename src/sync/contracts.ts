@@ -25,8 +25,9 @@ export interface Player {
   // this many seconds. Replaces an unfinished adjustment. A pause, seek or ad
   // cancels it.
   adjust(seconds: number): void;
-  // Seeks and leaves the player paused. If `running` is true, an ad before the
-  // target plays without user input.
+  // Seeks and leaves the player paused at the target. An ad before the target plays without
+  // user input, because waiting in an ad only delays the party. After such an ad, the caller
+  // pauses the player. If `running` is false, this applies only to breaks that the player knows.
   cue(position: number, running: boolean): void;
   play(): Promise<void>;
 }

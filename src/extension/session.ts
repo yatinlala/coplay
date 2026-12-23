@@ -33,6 +33,7 @@ function session(source: Source, id: string, party: () => PartyState | undefined
   let interrupted = false;
   let used: {video: unknown; content: string} | undefined;
   let saved = '';
+  let last: Committed | undefined; // the last committed state of this page
   // The state of the previous page. It applies until an engine of this page has started the party,
   // because the other page can reload as well before that.
   let previous: Committed | undefined = party()?.committed;
@@ -65,6 +66,8 @@ function session(source: Source, id: string, party: () => PartyState | undefined
           continue;
         }
         // A replacement player starts automatically even if the party was paused.
+        // Peacock can start a new player at another position, for example after an error page.
+        if (used && used.video !== video) previous ??= last;
         const restored = previous?.content === content ? previous.position : undefined;
         const replaced = restored !== undefined || (used && used.video !== video && used.content === content);
         const resume = replaced || before ? before : undefined;
@@ -105,6 +108,7 @@ function session(source: Source, id: string, party: () => PartyState | undefined
     const status = engine?.status();
     if (!status || !used || status.mode === 'stopped' || status.mode === 'calibrating') return;
     const committed = {content: used.content, playing: status.desired, position: status.committed};
+    last = committed;
     const text = JSON.stringify(committed);
     if (text === saved) return;
     saved = text;

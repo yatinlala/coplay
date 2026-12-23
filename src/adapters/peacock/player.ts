@@ -508,6 +508,8 @@ export async function peacockPlayer(signal?: AbortSignal): Promise<Player & { cl
       restore = setTimeout(normalSpeed, Math.abs(seconds) / speedup * 1000);
     },
     cue(target, running) {
+      // Without a map, an ad before the target is unknown. Playing in case there is one would move a
+      // paused party about a second past the target.
       if (near(target) || !running) {
         setPlaying(false);
         if (near(target)) fine(target);

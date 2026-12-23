@@ -86,6 +86,13 @@ episodes of a series and one movie:
   displayed the target. This also affects seeks by the user, so the adapter completes them. If
   the video is paused, Peacock then ignores the same second on the scrubber, so the adapter sets the
   raw time or selects a different second.
+- Recorded on 2026-12-23 in two windows without a party. After one watched break of about 90 s, a
+  scrubber seek past a second break to 57 s before the end played the ad and then never completed.
+  This occurred in both windows, one of which was paused during the seek. The video remained at raw 2596.13 and
+  2641.13 s with `seeking` set, `readyState` 1 and no buffered range, and the scrubber displayed 0.
+  `video.duration` was 2564.27 s before the seek and 2726.52 and 2771.52 s after the ad. Without a
+  previously watched break, the same seek completed. Another scrubber seek ended the condition in both
+  windows, but the relation between raw time and the scrubber was then inconsistent.
 
 If the map is missing, invalid or contradicts the player, the adapter discards it and measures
 positions instead. The player contradicts the map if a countdown matches no listed break, or if

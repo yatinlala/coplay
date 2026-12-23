@@ -133,6 +133,15 @@ Measured in the simulator on 2026-12-22. The rates do not apply to live Peacock.
   distinguished from content for up to a second after a seek. A seek that lands within a second
   after a watched break can replay its ad without a countdown. Calibration immediately before an
   unwatched break can start the break early.
+- With an ad map, `SIM_SEED=20048` and `SIM_SEED=20100` with `SIM_COUNT=1 npm run sim` fail. Both also
+  failed before the changes of 2026-12-23. Their cause has not been determined.
+- Peacock can load forever after a jump to near the end of an episode if a break was already watched.
+  This also occurs without Coplay. See [the observations](peacock.md#ad-map). Both players then wait
+  until someone selects a position again. The adapter could repeat the seek, but the positions after
+  such a seek are not understood yet.
+- If the user seeks past a break while the extension has paused the player, for example during the ad
+  of the other player, the ad waits for the user to press play. Playback would have to start before
+  Peacock processes the click.
 - Not reproduced in these runs: a play press that is lost while the adapter replaces a discarded map.
 
 ### Keep the party when the page reloads
@@ -148,8 +157,9 @@ addresses. All of these were reproduced in the network lab or in Chromium.
 - [x] Permit only one Peacock tab to control a party. A new tab continues the party of a closed tab. End
       the party four minutes after its tab was closed.
 - [x] Test random reloads in `tests/wiring.js`, and reloads and a new tab in the packaged extension.
-- [ ] Test reloads on live Peacock. Peacock could pause its player before the page unloads, which would
-      look like a pause by the user.
+- [x] Test reloads on live Peacock. See [the results](live-testing.md#results).
+- [x] Move a reloaded player to the position of the party without waiting for the other player, so that
+      both ad breaks play at the same time. Tested live for the host and the guest.
 - [ ] Add reloads to the browser simulator, including during ads.
 - Known limitation: if one page reloads twice in a row, a control that the guest used between the
   reloads can be lost.

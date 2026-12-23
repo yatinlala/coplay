@@ -11,7 +11,7 @@ const { synchronize } = await import(process.env.ENGINE ? pathToFileURL(resolve(
 // Unlike simulation.js, this world uses an ordered channel like the real one, breaks
 // at content positions that are reached by playback or seeking, and ads that advance
 // only during playback.
-export function world({ skew = 0, origin = 0, latency = () => 40, playing = false, seekDelay = () => 100, hidden = '' } = {}) {
+export function world({ skew = 0, origin = 0, latency = () => 40, playing = false, seekDelay = () => 100, hidden = '', map = true } = {}) {
   const {now, after, advance} = scheduler();
   const violations = [], log = [];
   // Controls in the order in which the host accepts them, starting with its initial state.
@@ -20,7 +20,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   function video(name) {
     let position = 20, since = 0, listener, buffers = 0, seeking = 0, left = 0, rate = 1, slow = 0, broken = false;
     const p = {
-      name, phase: 'content', playing, breaks: [], starts: [], blocked: false, max: Infinity, calls: 0,
+      name, phase: 'content', playing, breaks: [], starts: [], blocked: false, map, max: Infinity, calls: 0,
       get ready() { return p.phase === 'ad' || (!buffers && !seeking); },
       read() {
         const run = p.playing && p.ready && p.phase !== 'ad' ? rate * (now() - since) / 1000 : 0;
@@ -44,7 +44,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       cue(to, running) {
         control('cue');
         freeze();
-        p.playing = running && crossing(to) !== undefined;
+        p.playing = (running || p.map) && crossing(to) !== undefined;
         move(to);
       },
       ad(ms, landing) {
@@ -58,7 +58,7 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       user(action, to) {
         if (p.phase === 'ad' && action === 'seek') return false;
         log.push(`${now() | 0} ${name} user ${action} ${to ?? ''}`);
-        if (action === 'seek') move(to); else { freeze(); p.playing = action === 'play'; }
+        if (action === 'seek') move(to, true); else { freeze(); p.playing = action === 'play'; }
         if (name === 'host' && listener) accepted.push({action, position: to});
         listener?.(action === 'seek' ? {action, position: to} : {action});
         return true;
@@ -84,12 +84,16 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
       const from = p.read().position;
       return p.breaks.find(b => from < b.at && to >= b.at);
     }
-    function move(to) {
+    function move(to, byUser = false) {
       if (to > p.max) throw new Error('Invalid position');
       const gap = crossing(to);
       freeze();
       position = to;
       if (gap) {
+        // Waiting is permitted before and after an ad, but not in it. Without a map, a paused party
+        // cannot avoid it. A user who seeks while the
+        // engine has paused the player can still reach a paused ad, which is a known limitation.
+        if (!byUser && !p.playing && (p.map || p.engine?.status().desired)) violations.push(`${name} was left paused in an ad at ${now() | 0}`);
         p.breaks = p.breaks.filter(b => b !== gap);
         p.ad(gap.length, to);
         return;
@@ -132,8 +136,8 @@ export function world({ skew = 0, origin = 0, latency = () => 40, playing = fals
   const host = video('host'), guest = video('guest');
   host.link = channel('host'); guest.link = channel('guest');
   host.link.other = guest.link; guest.link.other = host.link;
-  host.start = () => { accepted.push({action: host.playing ? 'play' : 'pause'}); host.engine = synchronize('host', host, host.link, {now: () => now() + origin, after: timers('host')}); };
-  guest.start = () => { guest.engine = synchronize('guest', guest, guest.link, {now: () => now() + origin + skew, after: timers('guest')}); };
+  host.start = (resume, restored) => { accepted.push({action: host.playing ? 'play' : 'pause'}); host.engine = synchronize('host', host, host.link, {now: () => now() + origin, after: timers('host')}, resume, restored); };
+  guest.start = (resume, restored) => { guest.engine = synchronize('guest', guest, guest.link, {now: () => now() + origin + skew, after: timers('guest')}, resume, restored); };
   // Chrome aligns the timers of a hidden tab to whole seconds after the tab has been
   // silent for some time. MUTED=1 models a muted tab, which never counts as audible.
   function timers(name) {
@@ -182,6 +186,7 @@ async function chaos(seed) {
   const slow = pick([80, 300, 2500]);
   let back = 0; // the end of the current outage
   const w = world({
+    map: seed % 4 !== 0, // without an ad map, breaks are unknown
     hidden: process.env.UNKNOWN !== '0' && seed % 5 === 0 ? pick(['host', 'guest']) : '',
     skew: (r() - 0.5) * 4e6, origin: -r(5e6), playing: r() < 0.5,
     latency: () => Math.max(base + r(jitter), back - w.time()), seekDelay: () => 30 + r(slow),
@@ -249,7 +254,8 @@ async function deliberate(seed) {
     assert.deepEqual(w.violations, []);
     w.converged(playing);
     const position = w.host.read().position, start = action === 'seek' ? to : before;
-    assert.ok(position >= start - 0.2 && position <= start + 1 + (w.time() - at) / 1000, `${action} ${to} ended at ${position}`);
+    // The player that is behind can continue for two seconds (adGrace) to reach the same break.
+    assert.ok(position >= start - 0.2 && position <= start + 2.2 + (w.time() - at) / 1000, `${action} ${to} ended at ${position}`);
     if (action === 'seek' && !playing) assert.ok(Math.abs(position - to) < 0.3, `paused seek ${to} ended at ${position}`);
   } catch (e) { e.log = w.log; throw e; }
 }
@@ -283,7 +289,7 @@ async function hostile(seed) {
   for (const p of w.both) p.max = 5000;
   victim.start();
   victim.link.other.receive = undefined; // The simulated attacker does not process replies.
-  if (r() < 0.5) victim.breaks.push({at: 10 + r(100), length: r(20000)});
+  if (r() < 0.5) victim.breaks.push({at: 10 + r(100), length: 1000 + r(20000)});
   const n = () => pick([0, 1, 2, 3, 5, -1, 20, 100, 4999, 1e7, 1e300, -9e15, 9e15, w.time(), w.time() + r(1000), null, 'x', 1.5]);
   const b = () => pick([true, true, false, false, 1, null]);
   for (let i = 0; i < 150; i++) {
@@ -323,7 +329,7 @@ if (process.argv[1]?.endsWith('fuzz.js')) for (const [name, run] of Object.entri
         const kind = e.message.split('\n')[0].replace(/[\d.]+/g, '#');
         (kinds[kind] ??= []).push(seed);
         failures.push(seed);
-        if (count === 1) console.log(e.log?.join('\n'));
+        if (count === 1) console.log([...e.log ?? [], e.message].join('\n'));
       }
     }
     for (const [k, seeds] of Object.entries(kinds)) console.log(name, seeds.length, k, 'seeds', seeds.slice(0, 6).join(' '));

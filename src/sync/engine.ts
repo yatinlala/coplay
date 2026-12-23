@@ -37,6 +37,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let adDeadline = 0;
   let placed = false;
   let started = false;
+  let reached = 0; // the last known position during playback
   let graceEnd: number | undefined;
   let guestReady = false;
   let lead = 300;
@@ -147,6 +148,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       adDeadline = clock.now() + adTimeout;
       localReady = guestReady = false;
     }
+    // An ad that a cue reached during a pause leaves the player running.
+    if (!on && mode === 'paused') placed = false;
     if (!host) return;
     if (mode === 'calibrating') { if (restored === undefined) target = Math.max(target, position); }
     else if (!on) { rev++; prepare(chosen ? target : Math.max(target, position), desired); }
@@ -159,6 +162,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     cancelStart = clock.after(Math.max(0, at - timing.offset - clock.now()), () => guard(() => {
       if (scheduled !== rev || mode !== 'scheduled' || !safe()) return;
       mode = 'playing';
+      reached = target;
       started = false;
       begin();
     }));
@@ -233,7 +237,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       mode = 'waiting';
       send({kind: 'resync', rev});
     } else {
-      player.seek(expected);
+      // A seek of a paused player would leave an ad before the target paused.
+      if (mode === 'paused') player.cue(expected, false); else player.seek(expected);
       corrected = true;
       drift = 0;
     }
@@ -310,6 +315,9 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       send({kind: 'ad', on: ad, position});
       adChanged(ad, position);
     }
+    // After a reload, the position is known before the other player is available, which can take
+    // the length of an ad. Watch the ads before that position now instead of afterwards.
+    if (mode === 'calibrating' && restored !== undefined && !placed) placed = positionAt(target, desired);
     if (mode === 'preparing') {
       const settled = placed && graceEnd === undefined && !ad && player.read();
       if (!settled || settled.phase !== 'content' || !settled.ready || Math.abs(settled.position - target) <= tolerance) astray = now;
@@ -325,6 +333,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     else if (mode === 'playing' && !started) begin();
     let state = player.read();
     const content = state.phase === 'content';
+    // A player that failed can report position 0.
+    if (mode === 'playing' && state.phase !== 'unknown') reached = state.position;
     // The local video is buffering. Make the other player wait, then continue from
     // this position.
     if (mode !== 'playing' || !started || !content || state.ready) smooth = now;
@@ -369,7 +379,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   return {
     status() {
       const {playing, position} = player.read();
-      return {mode, rev, desired, playing, position, committed: mode === 'playing' ? position : target, localAd, peerAd, ready: localReady,
+      return {mode, rev, desired, playing, position, committed: mode === 'playing' ? reached : target, localAd, peerAd, ready: localReady,
         error, offset: timing.offset, rtt: timing.rtt, jitter: timing.jitter};
     },
     play: () => guard(() => local({action: 'play'})),
