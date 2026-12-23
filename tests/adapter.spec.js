@@ -182,7 +182,7 @@ for (const length of lengths) test(`playing into an unwatched ${length} s break,
   }
 });
 
-test('a seek across an unwatched break by the scrubber, the buttons or a command', async ({page}) => {
+test('a seek across an unwatched break by the scrubber, the buttons or a command', async ({page, mapped}) => {
   test.setTimeout(120000);
   for (const kind of ['pick', 'jump', 'seek', 'cue']) for (const length of lengths) for (const lead of [0, 120, -800]) for (const [wrong, zero, landDelay] of [[0, 100, 60], [17, 900, 60], [17, 300, 300], [17, 900, 10]]) {
     const r = await page.evaluate(async ([kind, length, lead, wrong, zero, landDelay]) => {
@@ -196,8 +196,9 @@ test('a seek across an unwatched break by the scrubber, the buttons or a command
       const to = kind === 'jump' ? 105 : 130;
       expect.soft(r.landed - to, `landed ${r.landed}`).toBeGreaterThan(-.1); expect.soft(r.landed - to, `landed ${r.landed}`).toBeLessThan(3);
       const user = kind === 'pick' || kind === 'jump';
-      expect.soft(r.intents.map(i => i.action)).toEqual(user ? ['seek'] : []);
-      if (user && r.intents.length) expect.soft(Math.abs(r.intents[0].position - to)).toBeLessThan(3);
+      // A button reports the break first if its position is known.
+      expect.soft(r.intents.map(i => i.action)).toEqual(!user ? [] : kind === 'jump' && mapped ? ['seek', 'seek'] : ['seek']);
+      if (user && r.intents.length) expect.soft(Math.abs(r.intents.at(-1).position - to)).toBeLessThan(3);
     });
   }
 });
@@ -500,6 +501,27 @@ test('an ad whose length arrives after it has started is detected, and later pos
   }
 });
 
+test('a button that skips into an ad reports the break immediately and the position after the ad', async ({page, mapped}) => {
+  test.skip(!mapped, 'Without an ad map, the position of the break is unknown.');
+  for (const [at, by, late] of [[95, 10, 0], [95, 10, 600], [95, 30, 0], [108.5, -8, 0]]) for (const playing of [true, false]) {
+    const r = await page.evaluate(async ([at, by, late, playing]) => {
+      const b = await begin({at, playing, late, breaks: [{at: 100, length: 15.015}]});
+      const to = b.sim.content() + by;
+      b.sim.user.jump(by); await b.run(1000);
+      const first = [...b.intents];
+      if (!playing) b.sim.user.play();
+      await b.run(1000); await b.content(); await b.run(500);
+      return b.end({first, to});
+    }, [at, by, late, playing]);
+    const when = `${by} from ${at}, countdown after ${late} ms, ${playing ? 'playing' : 'paused'}`;
+    expect.soft(r.first.map(i => [i.action, i.position]), when).toEqual([['seek', 100]]);
+    const seeks = r.intents.filter(i => i.action === 'seek');
+    expect.soft(seeks.length, when).toBe(2);
+    expect.soft(Math.abs(seeks.at(-1).position - r.to), when).toBeLessThan(1.2);
+    expect.soft(r.violations, when).toEqual([]);
+  }
+});
+
 test('a cue for a running party pauses at the target', async ({page}) => {
   for (const to of [50.9, 20.3]) for (const playing of [false, true]) {
     const r = await page.evaluate(async ([to, playing]) => {
@@ -525,15 +547,15 @@ test('a user action is reported even if a command follows before its event', asy
   }
 });
 
-test('a button press across an ad is reported if it ends shortly after the break', async ({page}) => {
+test('a button press across an ad is reported if it ends shortly after the break', async ({page, mapped}) => {
   const r = await page.evaluate(async () => {
     const b = await begin({at: 91, playing: true, breaks: [{at: 100, length: 15}]});
     b.sim.user.jump(10); await b.ad(); await b.content(); await b.run(500);
     return b.end();
   });
   clean(r);
-  expect(r.intents.map(i => i.action)).toEqual(['seek']);
-  expect(Math.abs(r.intents[0].position - 101)).toBeLessThan(1);
+  expect(r.intents.map(i => i.action)).toEqual(mapped ? ['seek', 'seek'] : ['seek']);
+  expect(Math.abs(r.intents.at(-1).position - 101)).toBeLessThan(1);
 });
 
 test('a discarded map produces no further seek intents', async ({page, mapped}) => {

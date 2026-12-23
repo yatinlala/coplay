@@ -15,8 +15,9 @@ export interface Player {
     ready: boolean; // false while seeking or buffering
   };
   // Reports only controls used by the local user, never effects of the methods
-  // below. Play and pause may be reported during an ad. None of the methods below
-  // may be called during an ad.
+  // below. Play and pause may be reported during an ad. If a seek with an unknown target
+  // stops at an ad, the start of the break is reported immediately and the target after
+  // the ad. None of the methods below may be called during an ad.
   onIntent(listener: (intent: Intent) => void): () => void;
   pause(): void;
   seek(position: number): void;

@@ -122,6 +122,23 @@ test('ad map: different breaks, controls near breaks, replaced players and late 
   }
 });
 
+test('a button that skips into an ad starts the ads of both players together', async ({page}) => {
+  const execute = await harness(page, true);
+  const length = 30.03, breaks = [{at: 60, length, ads: 1, listed: [length]}];
+  for (const side of ['host', 'guest']) for (const watched of [undefined, 'host', 'guest']) {
+    if (watched === side) continue;
+    const at = 40000, player = name => ({inserted: true, at: 20, breaks: breaks.map(b => ({...b, watched: name === watched}))});
+    const result = await execute({assist: true, players: [player('host'), player('guest')], latency: 40, skew: 5000,
+      events: [{at: 5000, side: 'host', action: 'play'}, {at, side, action: 'jump', by: 10}]});
+    const when = `${side} skips, watched by ${watched ?? 'nobody'}`;
+    expect(result.failure, when + JSON.stringify(result.failure)).toBeUndefined();
+    const again = result.history.find(([time, a, b]) => time > at + 2000 && a === 'playing' && b === 'playing');
+    // Two consecutive ads would take 60 s.
+    expect.soft(again[0] - at, when).toBeLessThan(length * 1000 + 9000);
+    expect.soft(again[3], when).toBeGreaterThan(60);
+  }
+});
+
 test('an ad map that contradicts the player is replaced by measurements', async ({page}) => {
   const execute = await harness(page);
   // None of the listed ads has the length of the break.

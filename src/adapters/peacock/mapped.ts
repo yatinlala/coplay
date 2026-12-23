@@ -62,9 +62,9 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     if (!next) video.pause();
   }
 
-  function enterAd(landing = goal?.target, report = false, second = goal?.second) {
+  function enterAd(landing = goal?.target, second = goal?.second) {
     normalSpeed();
-    ad = {second, entry: landing ?? position(), landing, report, pressed: now() - pressed < 1500, stuck: now(), raw: video.currentTime};
+    ad = {second, entry: landing ?? position(), landing, pressed: now() - pressed < 1500, stuck: now(), raw: video.currentTime};
     note('ad (entry, raw)', ad.entry, video.currentTime);
     goal = held = undefined;
   }
@@ -202,6 +202,15 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     if (!video.seeking) before = video.currentTime;
   }
 
+  // The target of a seek by a button remains unknown until the ad ends. Report the break
+  // now, so that the other player crosses it and both ads play at the same time.
+  function reportBreak() {
+    if (!ad) return;
+    ad.report = true;
+    ad.entry = timeline.locate(video.currentTime).position;
+    tell({action: 'seek', position: ad.entry});
+  }
+
   function onSeeking() {
     if (!current()) return;
     const raw = video.currentTime, from = before;
@@ -224,10 +233,12 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       normalSpeed();
       held = undefined;
       goal = {kind: 'user', target: chosen, second: chosen, tries: 0, at: now()};
-      if (stopped || countdown()) enterAd(chosen, false, chosen);
+      if (stopped || countdown()) enterAd(chosen, chosen);
       return tell({action: 'seek', position: chosen});
     }
     if (ad) {
+      // The countdown of an ad can appear before the seek that a button started.
+      if (ad.pressed && !ad.report && ad.landing === undefined && stopped && Math.abs(raw - from) > 1.5) return reportBreak();
       if (!ad.acted || (ad.landing !== undefined && Math.abs(timeline.locate(raw).position - ad.landing) < 1.6)) return;
       ad = undefined;
     }
@@ -243,7 +254,8 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     held = undefined;
     if (stopped || countdown()) {
       goal = undefined;
-      return enterAd(undefined, true);
+      enterAd();
+      return reportBreak();
     }
     goal = {kind: 'user', target: at, tries: 0, at: now()};
     tell({action: 'seek', position: at});
