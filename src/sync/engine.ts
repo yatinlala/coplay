@@ -27,6 +27,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let target = initial.position;
   let desired = resume ?? initial.playing;
   let calibrated = false;
+  let astray = 0; // the time since which a placed player has been at another position
   let chosen = false; // A seek selected the target, so an ad must not change it.
   let localReady = false;
   let localAd = false;
@@ -117,6 +118,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     graceEnd = grace ? clock.now() + adGrace : undefined;
     placed = false;
     mode = 'preparing';
+    astray = clock.now();
     localReady = guestReady = false;
     target = position;
     desired = play;
@@ -307,6 +309,14 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       adChanged(ad, position);
     }
     if (mode === 'preparing') {
+      const settled = placed && graceEnd === undefined && !ad && player.read();
+      if (!settled || settled.phase !== 'content' || !settled.ready || Math.abs(settled.position - target) <= tolerance) astray = now;
+      // The seek ended at another position. Repeat it, or both players would wait until
+      // the timeout.
+      else if (now - astray > 2000) {
+        astray = now;
+        placed = false;
+      }
       if (ad) placed = false;
       else place();
     } else if (mode === 'paused' && !placed) placed = positionAt(target, false);

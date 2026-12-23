@@ -73,7 +73,12 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         cancelSeek?.();
         update({ready: false});
         position = to;
-        cancelSeek = after(Math.max(player.seekDelay, stalled - now()), () => update({ready: true}));
+        cancelSeek = after(Math.max(player.seekDelay, stalled - now()), () => {
+          update({ready: true});
+          // Some seeks end before the target.
+          if (player.short) position -= player.short;
+          player.short = 0;
+        });
       },
       // A native control changes the element before its event arrives.
       user(action, to) {

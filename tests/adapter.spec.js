@@ -318,6 +318,20 @@ test('out-of-range and boundary targets neither throw nor block the adapter', as
   for (const [, e, t] of r) { expect.soft(e).toBeUndefined(); expect.soft(t).not.toBe('TIMEOUT'); }
 });
 
+test('a user seek that Peacock ends early continues to the selected position', async ({page, mapped}) => {
+  test.skip(!mapped, 'The simulator ends seeks early only with an ad map.');
+  for (const playing of [false, true]) for (const to of [570, 585]) {
+    const r = await page.evaluate(async ([playing, to]) => {
+      const b = await begin({at: 50, playing, breaks: [{at: 100, length: 60.06, watched: true}]});
+      b.sim.user.pick(to); await b.run(4000); await b.content();
+      return b.end();
+    }, [playing, to]);
+    clean(r, {at: to, within: playing ? 4.5 : .1});
+    expect.soft(r.real).toBeGreaterThan(to - .1);
+    expect.soft(r.intents).toEqual([{action: 'seek', position: to}]);
+  }
+});
+
 test('a target far beyond the end stops at the end', async ({page, mapped}) => {
   test.skip(!mapped, 'The engine limits targets. Only the ad map could be discarded by one.');
   const r = await page.evaluate(async () => {

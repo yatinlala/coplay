@@ -74,8 +74,8 @@ episodes of a series and one movie:
 - A direct change of `currentTime` to a position that is not loaded never completes. A
   scrubber seek loads any position.
 - `video.duration` initially includes only the content and the first ad before it. It grows
-  as more is loaded. The first seek beyond it landed about 4.6 s early, while the scrubber
-  displayed the target.
+  as more is loaded. The first seek beyond it landed about 2 to 5 s early, while the scrubber
+  displayed the target. This also affects seeks by the user, so the adapter completes them.
 
 If the map is missing, invalid or contradicts the player, the adapter discards it and measures
 positions instead.

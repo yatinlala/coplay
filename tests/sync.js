@@ -49,6 +49,19 @@ for (const skew of [-300000, 300000]) {
   });
 }
 
+test('a player that stops short of the target is placed again', async () => {
+  for (const user of ['host', 'guest']) for (const other of ['host', 'guest']) for (const playing of [false, true]) {
+    const p = party();
+    await p.advance(1000);
+    if (playing) { p.host.user('play'); await p.advance(1500); }
+    p[other].short = 2;
+    p[user].user('seek', 300);
+    await p.advance(8000);
+    aligned(p, playing);
+    assert.ok(p[other].read().position >= 299.9, `${user} ${other} ${p[other].read().position}`);
+  }
+});
+
 test('a late pause cancels a scheduled start, and duplicate and stale messages have no effect', async () => {
   const p = party();
   await p.advance(1000);

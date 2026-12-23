@@ -117,6 +117,10 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
     if (!goal || ad) return;
     const {kind, target, pause, tries} = goal;
     const at = timeline.locate(video.currentTime).position;
+    // A seek beyond the duration of the video lands too early, also if the user started it.
+    if (kind === 'user' && goal.second !== undefined && at < target - 0.5 && tries < 3 && !timeline.unplayed(at, target)) {
+      return coarse(target, false, tries + 1);
+    }
     if (kind === 'coarse') {
       if (pause) setPlaying(false);
       if (Math.abs(at - target) > 6) {
@@ -184,7 +188,7 @@ export function mappedPlayer(video: HTMLVideoElement, contentId: () => string, t
       picked = ad = undefined;
       normalSpeed();
       held = undefined;
-      goal = {kind: 'user', target: chosen, tries: 0, at: now()};
+      goal = {kind: 'user', target: chosen, second: chosen, tries: 0, at: now()};
       if (stopped || countdown()) enterAd(chosen, false, chosen);
       return tell({action: 'seek', position: chosen});
     }
