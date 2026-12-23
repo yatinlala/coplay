@@ -1,6 +1,7 @@
-// Runs in a browser parent page. Each frame gets the unmodified production
-// bundle, its own Peacock DOM and a different clock origin. Only the parent
-// knows both true positions. One browser task drains all promise continuations.
+// Runs in a parent page in the browser. Each frame receives the unmodified
+// production bundle, its own Peacock DOM and a different clock origin. Only the
+// parent has access to both true positions. One browser task completes all promise
+// continuations.
 export async function run(input) {
   const {port1, port2} = new MessageChannel();
   const turn = () => new Promise(done => { port1.onmessage = done; port2.postMessage(null); });
@@ -98,7 +99,7 @@ export async function run(input) {
     if (expected && history.at(-1)[1] !== expected) return fail('L2:mode');
     if (target !== undefined && sides.some(s => Math.abs(s.sim.content() - target) >= .25)) return fail('L2:seek');
     for (const s of sides) await s.send('disconnect');
-    // A final pause belongs to teardown. Nothing may run afterwards.
+    // Teardown includes a final pause. No other command may follow it.
     const counts = sides.map(s => s.sim.log.length);
     await clock.advance(3000);
     if (sides.some((s,i) => s.sim.log.length !== counts[i])) return fail('S8:late control');

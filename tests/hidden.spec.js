@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { id, executablePath, extensionArgs } from './browser';
 import { fixture } from './party';
 
-// Playwright keeps every page visible and turns off Chrome's throttling of
-// hidden ones. So start the browser without it and speak its protocol directly.
+// Playwright keeps every page visible and disables Chrome's throttling of hidden
+// pages. This test therefore starts the browser without Playwright and uses the
+// DevTools protocol directly.
 async function browser(port) {
   const data = mkdtempSync(join(tmpdir(), 'coplay-'));
   const child = spawn(executablePath, ['--headless=new', '--mute-audio', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0',
@@ -52,7 +53,8 @@ test('stays in sync while one tab is hidden for minutes', async ({}, info) => {
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=test', '-keyout', file('key'), '-out', file('cert')], {stdio: 'ignore'});
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=160x90:rate=10:duration=${minutes * 60 + 200}`,
     '-f', 'lavfi', '-i', `sine=duration=${minutes * 60 + 200}`, '-c:a', 'libopus', '-b:a', '16k', '-g', '10', '-b:v', '60k', '-c:v', 'libvpx', file('clip.webm')]);
-  // With sound, like a real episode: Chrome pauses silent videos in hidden tabs.
+  // The clip includes sound, like a real episode, because Chrome pauses silent
+  // videos in hidden tabs.
   const body = fixture(readFileSync(file('clip.webm')).toString('base64'), 100000, true, minutes * 60 + 190).replace(' muted', '');
   const server = createServer({key: readFileSync(file('key')), cert: readFileSync(file('cert'))}, (_, reply) => {
     reply.setHeader('content-type', 'text/html');

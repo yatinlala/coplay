@@ -3,8 +3,9 @@ function visible(id: string) {
     ?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ?? false;
 }
 
-// Keep only clock tokens, never page text. Order and meaning are unverified:
-// a scrub preview, remaining time or a hidden control may also be present.
+// Collect only clock tokens, never page text. Their order and meaning are
+// unverified: a scrub preview, the remaining time or a hidden control may also be
+// present.
 function clocks() {
   const times = new Set<string>();
   function collect(text: string) {

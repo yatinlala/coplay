@@ -26,8 +26,8 @@ const clock: Clock = {
   },
 };
 
-// A connection owns its startup, player replacement tracking and engine. A
-// delayed attachment can never overwrite a later party's engine or errors.
+// Each connection owns its startup, engine and detection of replaced players. A
+// delayed attachment can never overwrite the engine or errors of a later party.
 function session(source: Source, localOnly: boolean, invite?: Bundle, relay?: Relay) {
   const peer = new Peer(localOnly, relay);
   const lifetime = new AbortController();
@@ -64,7 +64,7 @@ function session(source: Source, localOnly: boolean, invite?: Bundle, relay?: Re
           player.close();
           continue;
         }
-        // A replacement player autoplays even when the party was paused.
+        // A replacement player starts automatically even if the party was paused.
         const replaced = used && used.video !== video && used.content === content;
         const resume = replaced || before ? before : undefined;
         used = {video, content};

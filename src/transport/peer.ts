@@ -2,7 +2,8 @@ import type { Transport } from '../sync/contracts.ts';
 import { decode, encode, lifetime, type Bundle } from './bundle.ts';
 import { note } from '../diagnostics/report.ts';
 
-// Silence after which the link counts as interrupted, and how long to keep trying.
+// The period of silence after which the link counts as interrupted, and the maximum
+// time to attempt reconnection.
 const quiet = 7000;
 const patience = 10 * 60_000;
 
@@ -12,15 +13,15 @@ async function selectedPath(pc: RTCPeerConnection, allowRelay: boolean) {
   const pair = stats.get(transport?.selectedCandidatePairId);
   const local = stats.get(pair?.localCandidateId)?.candidateType;
   const remote = stats.get(pair?.remoteCandidateId)?.candidateType;
-  if (!local || !remote) return; // None selected, as during an outage.
+  if (!local || !remote) return; // No pair is selected, for example during an outage.
   if (![local, remote].every(type => ['host', 'srflx', 'prflx'].includes(type) || (allowRelay && type === 'relay'))) {
     throw new Error('Cannot verify the selected network path');
   }
   return `${local} → ${remote}`;
 }
 
-// An empty relay option permits the other participant's TURN candidate but
-// never imports server settings or credentials from a pairing code.
+// An empty relay option permits the other participant's TURN candidate. Server
+// settings and credentials are never imported from a pairing code.
 export type Relay = {server?: RTCIceServer};
 
 export class Peer {
@@ -39,7 +40,7 @@ export class Peer {
   private revived = 0;
   private originalSdp = '';
   private sent = 0;
-  private run = 0; // Counts restarts, so messages of an earlier engine are dropped.
+  private run = 0; // Counts restarts, so that messages from an earlier engine are discarded.
   private verified = false;
   private phase: 'gathering' | 'offer' | 'answer' | 'connecting' | 'connected' | 'closed' = 'gathering';
   private code = '';
@@ -48,9 +49,10 @@ export class Peer {
   private error = '';
   private receive?: (text: string) => void;
   private lost?: () => void;
-  // Connected, or the other side asked to start synchronizing again.
+  // Called when the connection is established or the other side requests a resync.
   onsync?: () => void;
-  // Messages flow again after an interruption. Nothing was lost, only late.
+  // Called when messages arrive again after an interruption. Messages are delayed by
+  // an interruption but never lost.
   onreturn?: () => void;
   onclose?: () => void;
 
@@ -70,7 +72,8 @@ export class Peer {
     const pc = new RTCPeerConnection({iceServers: this.servers});
     pc.onconnectionstatechange = () => {
       note(`link ${pc.connectionState}`);
-      // Once connected, failing only means an outage so far. See revive().
+      // After the connection is established, a failure indicates an outage. See
+      // revive().
       if (pc.connectionState === 'failed' && this.phase !== 'connected') this.close(this.noPath());
     };
     pc.ondatachannel = event => this.attach(event.channel, true);
@@ -81,7 +84,7 @@ export class Peer {
     return {phase: this.phase, code: this.code, path: this.path, relayed: this.path.includes('relay'), rtt: this.rtt, away: this.away, error: this.error};
   }
 
-  // Engine messages share the channel with the handshake and heartbeat.
+  // Engine messages share the channel with the handshake and the heartbeat.
   transport(): Transport {
     return {
       session: this.session,
@@ -144,7 +147,7 @@ export class Peer {
     }
     const sdp = pc.localDescription?.sdp;
     if (!sdp?.includes('a=candidate:')) {
-      // A busy browser sometimes finds none at first.
+      // A busy browser sometimes finds no address on the first attempt.
       if (tries === 10) throw new Error('Chrome found no network address. Check the connection and start over.');
       note('no address yet');
       if (this.channel) this.channel.onclose = this.channel.onerror = null;
@@ -188,7 +191,7 @@ export class Peer {
     this.channel = channel;
     const pc = this.pc;
     const gone = () => {
-      // Chrome closes every connection when the computer goes to sleep.
+      // Chrome closes every connection when the computer enters sleep.
       this.close(pc.signalingState === 'closed' ? 'This computer went to sleep, which ended the connection. Pair again.'
         : 'The other side left or lost the connection');
     };
@@ -197,9 +200,10 @@ export class Peer {
       note(`channel: ${(event as RTCErrorEvent).error?.message}`);
       gone();
     };
-    // Chrome can deliver a ping ahead of the first hello even on an ordered
-    // channel. Take turns: host hello, guest hello, host ping, guest pong.
-    // Neither side sends a second message until its first has been answered.
+    // Chrome can deliver a ping before the first hello even on an ordered channel.
+    // The handshake therefore alternates: host hello, guest hello, host ping, guest
+    // pong. Neither side sends a second message until it receives a reply to its
+    // first.
     const startHeartbeat = () => {
       this.heartbeat = window.setInterval(() => this.ping(), 2000);
       void this.ping();
@@ -234,7 +238,8 @@ export class Peer {
         channel.send('pong');
         if (!this.heartbeat) startHeartbeat();
       } else if (data === 'pong' && this.sent) {
-        // A ping sent during an outage says nothing about the connection.
+        // The round trip of a ping sent during an outage does not measure the
+        // connection.
         if (!this.away) this.rtt = Math.round(this.heard - this.sent);
         this.sent = 0;
         if (this.phase !== 'connected') {
@@ -250,20 +255,20 @@ export class Peer {
         }
       } else if (typeof data === 'string' && /^sync:\d{1,9}$/.test(data)) {
         const run = Number(data.slice(5));
-        if (run <= this.run) return; // Both asked at once.
+        if (run <= this.run) return; // Both sides requested a resync at the same time.
         this.run = run;
         this.lost?.();
         if (this.phase === 'connected') this.onsync?.();
       } else if (typeof data === 'string' && /^\d{1,9}\{/.test(data)) {
         const start = data.indexOf('{');
-        if (Number(data.slice(0, start)) === this.run) this.receive?.(data.slice(start)); // No engine running: drop it.
+        if (Number(data.slice(0, start)) === this.run) this.receive?.(data.slice(start)); // Without a running engine, the message is discarded.
       } else this.close('Unexpected peer message');
     };
   }
 
   private async ping() {
     const silent = performance.now() - this.heard;
-    if (silent > (this.phase === 'connected' ? patience : 15000)) return this.close('The connection was lost and did not come back');
+    if (silent > (this.phase === 'connected' ? patience : 15000)) return this.close('The connection was lost and could not be restored');
     if (this.phase === 'connected' && silent > quiet) {
       if (!this.away) note('link silent');
       this.away = true;
@@ -283,12 +288,14 @@ export class Peer {
     }
   }
 
-  // Chrome drops an address after about 20 s of silence, and ignores the same one
-  // when added again. Slightly changed it tries anew, on the same encrypted
-  // connection and without new codes. See tests/network.
+  // Chrome removes a remote candidate after about 20 s of silence and ignores an
+  // identical candidate that is added again. It accepts a slightly modified
+  // candidate on the same encrypted connection, so no new pairing codes are
+  // required. See tests/network.
   private revive() {
     const change = ++this.revived;
-    // remoteDescription also includes candidates added by previous retries.
+    // remoteDescription also includes candidates that were added by previous
+    // retries.
     const sdp = this.originalSdp;
     const usernameFragment = /^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1];
     const sdpMid = /^a=mid:(\S+)/m.exec(sdp)?.[1] ?? '0';

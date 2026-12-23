@@ -10,7 +10,7 @@ import { network } from './sim/network.js';
 import { run } from './sim/world.js';
 import { scenario, shrink } from './sim/scenario.js';
 
-test('shrinking keeps the failure property and original event times', async () => {
+test('reducing a failure preserves the failed property and the original event times', async () => {
   const events = scenario(1).events;
   const trigger = events.at(-1);
   const reduced = await shrink({events}, 'S1', async input => ({failure: input.events.includes(trigger) ? 'S1' : 'L1'}));
@@ -35,7 +35,8 @@ async function harness(page) {
   };
 }
 
-// Seed 567: a queued correction after buffering sought straight onto the break.
+// Seed 567: after buffering, a queued correction caused a seek directly to the
+// break.
 const bufferedBreak = {latency: 67, skew: 37570, players: [{at: 20, seekMs: 85}, {at: 20, seekMs: 223, hideAfter: 2, zero: 551, breaks: [{at: 28, length: 9}]}],
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 8715, action: 'outage', ms: 5274},
         {at: 10500, side: 'guest', action: 'buffer', ms: 1268}]};
@@ -61,15 +62,16 @@ test('two packaged sessions: deterministic replay, safety and recovery', async (
     const stopped = await execute({...base, events: [play, outage, pause], expected: 'paused'});
     expect(stopped.failure, JSON.stringify(stopped)).toBeUndefined();
   }
-  // Freeze the histories independently of future generator changes. Queued
-  // snapshots took the guest past the measured landing before the host's cue.
+  // These histories are fixed, so that changes to the generator do not affect them.
+  // Queued snapshots moved the guest past the measured landing position before the
+  // host's cue.
   for (const input of [
     {latency: 77, skew: 63330, players: [{at: 20, seekMs: 176}, {at: 20, seekMs: 272, breaks: [{at: 28, length: 4}]}],
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 9086, action: 'outage', ms: 9964}]}, // 159
     {latency: 73, skew: 35451, players: [{at: 20, seekMs: 246, breaks: [{at: 28, length: 8}]}, {at: 20, seekMs: 216, breaks: [{at: 28, length: 3}]}],
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 10363, action: 'outage', ms: 8532}]}, // 396
     bufferedBreak,
-    // 819: buffering sent the guest back across a short watched break.
+    // Seed 819: buffering moved the guest back across a short watched break.
     {latency: 147, skew: 23340, players: [{at: 20, seekMs: 109}, {at: 20, seekMs: 271, hideAfter: 2, zero: 224, breaks: [{at: 28, length: 3}]}],
       events: [{at: 5000, side: 'host', action: 'play'}, {at: 8797, action: 'outage', ms: 9753},
         {at: 10500, side: 'host', action: 'buffer', ms: 2958}]},

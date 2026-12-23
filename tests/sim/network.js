@@ -1,4 +1,4 @@
-// The boundary is a reliable, ordered RTCDataChannel, not individual packets.
+// Simulates a reliable, ordered RTCDataChannel, not individual packets.
 export function network({timer, now}, latency) {
   const pcs = [];
   class Channel {

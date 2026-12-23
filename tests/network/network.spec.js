@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { profile } from '../browser';
 import { apart, connect, fixture, synced, watch } from '../party';
 
-// Run through lab.sh, which describes the network.
+// Run these tests through lab.sh, which describes the network.
 const sh = command => execFileSync('sh', ['-c', command], {stdio: ['ignore', 'pipe', 'inherit']}).toString();
 const never = 10000;
 let media;
@@ -15,7 +15,7 @@ test.beforeAll(async ({}, info) => {
     'testsrc2=size=160x90:rate=10:duration=600', '-g', '10', '-b:v', '60k', '-c:v', 'libvpx', clip]);
   media = (await readFile(clip)).toString('base64');
 });
-// delay each way in ms, then what else netem should do to it
+// Sets the delay in each direction in ms, followed by additional netem options.
 const line = (delay, extra = '') => sh(`for w in wa wb; do ip netns exec inet tc qdisc replace dev $w root netem delay ${delay / 2}ms ${extra} limit 5000; done`);
 test.beforeEach(() => {
   line(30);
@@ -67,7 +67,7 @@ test('two homes behind ordinary routers connect directly and stay in sync', asyn
   });
 });
 
-test('a slow, lossy, jittery line stays in sync', async () => {
+test('a connection with delay, packet loss and jitter stays in sync', async () => {
   line(200, '40ms distribution normal loss 5%');
   await party(async (host, guest) => {
     for (let i = 0; i < 4; i++) {
@@ -79,21 +79,22 @@ test('a slow, lossy, jittery line stays in sync', async () => {
   });
 });
 
-// What is cut, and how to mend it. Every one ends in sync without new codes.
+// Defines how to interrupt and restore each part of the network. Every case must
+// recover without new pairing codes.
 const cuts = {
   'the internet': ['ip -n inet link set wa down', 'ip -n inet link set wa up'],
-  // The routers notice nothing: packets vanish somewhere on the way.
+  // The routers detect no failure. Packets are dropped along the path.
   'silently the line': ['ip netns exec inet tc qdisc replace dev wa root netem loss 100%', 'ip netns exec inet tc qdisc replace dev wa root netem delay 15ms'],
   "one side's Wi-Fi": ['ip -n a link set lan down; ip -n a addr flush dev lan', 'ip -n a link set lan up; ip -n a addr add 192.168.1.2/24 dev lan; ip -n a route replace default via 192.168.1.1'],
 };
 for (const [name, [cut, mend]] of Object.entries(cuts)) for (const seconds of (process.env.OUTAGES ?? '5,40,150').split(',').map(Number)) {
-  test(`losing ${name} for ${seconds} s recovers by itself`, async () => {
+  test(`losing ${name} for ${seconds} s recovers automatically`, async () => {
     await party(async (host, guest) => {
       sh(cut);
       await host.page.waitForTimeout(seconds * 1000);
       if (seconds > 12) {
         expect(await states([host, guest])).toEqual(['Reconnecting…', 'Reconnecting…']);
-        for (const side of [host, guest]) await expect(side.page.locator('[data-coplay]')).toContainText('reconnecting by itself');
+        for (const side of [host, guest]) await expect(side.page.locator('[data-coplay]')).toContainText('reconnecting automatically');
       }
       sh(mend);
       const start = Date.now();
@@ -109,7 +110,7 @@ for (const [name, [cut, mend]] of Object.entries(cuts)) for (const seconds of (p
   });
 }
 
-test('pairing on a bad line works every time', async () => {
+test('repeated pairing succeeds on a poor connection', async () => {
   line(200, '40ms distribution normal loss 5%');
   const [a, b] = await Promise.all(['a', 'b'].map(h => profile(`/run/lab/browser-${h}`)));
   try {
@@ -128,7 +129,7 @@ test('pairing on a bad line works every time', async () => {
   }
 });
 
-test('controls used during an outage are applied afterwards', async () => {
+test('controls used during an outage apply after the connection returns', async () => {
   await party(async (host, guest) => {
     sh(cuts['silently the line'][0]);
     await native(guest, 'pause');
@@ -140,7 +141,7 @@ test('controls used during an outage are applied afterwards', async () => {
   });
 });
 
-test('routers that allow no direct connection end in a clear message', async () => {
+test('routers that prevent a direct connection cause a clear error message', async () => {
   sh('for h in a b; do ip netns exec r$h nft flush chain ip nat out; ip netns exec r$h nft add rule ip nat out oifname wan masquerade fully-random; done');
   await party(async (host, guest) => {
     for (const side of [host, guest]) {
@@ -152,7 +153,7 @@ test('routers that allow no direct connection end in a clear message', async () 
 });
 
 for (const blocked of [false, true]) test(`TURN backup: ${blocked ? 'relays when direct traffic is blocked' : 'prefers a direct path'}`, async () => {
-  // Block forwarding, not traffic to and from the relay on the router itself.
+  // Block forwarding, but not traffic to and from the relay on the router itself.
   if (blocked) sh('ip netns exec inet sysctl -qw net.ipv4.ip_forward=0');
   try {
     await party(async (host, guest) => {

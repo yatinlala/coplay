@@ -1,5 +1,5 @@
-// Stable insertion order for equal deadlines. The wiring tests also need
-// intervals and a full event-loop turn for Web APIs between ticks.
+// Timers with equal deadlines run in insertion order. The wiring tests also require
+// intervals and a full event loop turn for Web APIs between ticks.
 export function scheduler(start = 0, flush = async () => {}) {
   const queue = new Set();
   let now = start;

@@ -1,4 +1,4 @@
-"""Overnight playback monitor for two already-paired Peacock tabs. No ad controls."""
+"""Monitors long playback in two paired Peacock tabs. It never controls ads."""
 import argparse
 import json
 import math

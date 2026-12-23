@@ -49,7 +49,7 @@ for (const skew of [-300000, 300000]) {
   });
 }
 
-test('late pause cancels scheduled play, duplicate and stale messages are inert', async () => {
+test('a late pause cancels a scheduled start, and duplicate and stale messages have no effect', async () => {
   const p = party();
   await p.advance(1000);
   p.guest.user('play');
@@ -65,7 +65,7 @@ test('late pause cancels scheduled play, duplicate and stale messages are inert'
   assert.equal(p.host.starts.length + p.guest.starts.length, 0);
 });
 
-test('simultaneous controls and out-of-order guest seeks settle on the newest intent', async () => {
+test('simultaneous controls and out-of-order guest seeks converge on the newest intent', async () => {
   const p = party({latency: (_, m) => m.kind === 'intent' && m.seq === 1 ? 400 : 40});
   await p.advance(1000);
   p.host.user('play');
@@ -77,7 +77,7 @@ test('simultaneous controls and out-of-order guest seeks settle on the newest in
   assert.equal(p.host.starts.length, 1);
 });
 
-test('seek waits for the slower player before restarting', async () => {
+test('a seek waits for the slower player before playback restarts', async () => {
   const p = party({playing: true});
   await p.advance(1000);
   p.guest.seekDelay = 3000;
@@ -88,7 +88,7 @@ test('seek waits for the slower player before restarting', async () => {
   aligned(p, true);
 });
 
-test('close small drift by speed, large drift by seeking, and recover from buffering', async () => {
+test('small drift is corrected by speed, large drift by seeking, and buffering is recoverable', async () => {
   const p = party({playing: true});
   await p.advance(1200);
   for (const error of [0.21, -0.3, 0.9, 0.1]) {
@@ -96,7 +96,7 @@ test('close small drift by speed, large drift by seeking, and recover from buffe
     await p.advance(20000);
     assert.ok(p.drift() < 0.07, `${error}: ${p.drift()}`);
   }
-  assert.equal(p.guest.seeks.length, 1); // only for 0.9 s;
+  assert.equal(p.guest.seeks.length, 1); // only for the 0.9 s error
   assert.equal(p.host.starts.length, 1);
   p.guest.buffer(3000);
   await p.advance(6000);
@@ -111,7 +111,7 @@ test('close small drift by speed, large drift by seeking, and recover from buffe
   assert.equal(p.guest.adjusts.length, adjusts);
 });
 
-test('a video that takes half a minute to load only delays the other', async () => {
+test('a video that loads for half a minute delays the other player without stopping it', async () => {
   for (const side of ['host', 'guest']) {
     const p = party({playing: true});
     await p.advance(2000);
@@ -121,7 +121,7 @@ test('a video that takes half a minute to load only delays the other', async () 
     assert.notEqual(p.host.engine.status().mode, 'stopped');
     await p.advance(15000);
     aligned(p, true);
-    assert.ok(p.host.read().position < 33, 'nobody skips ahead');
+    assert.ok(p.host.read().position < 33, 'the host must not skip ahead');
   }
 });
 
@@ -143,7 +143,7 @@ test('seek timeout, play rejection, content mismatch and disconnect stop both si
   }
 });
 
-test('ads are never controlled; the other player waits and both resume together', async () => {
+test('ads are never controlled, and the other player waits until both can resume together', async () => {
   for (const [hostAd, guestAd, gap] of [[0, 30000, 0], [30000, 0, 0], [60000, 15000, 100], [15000, 90000, 1500], [20000, 20000, 0]]) {
     const p = party({playing: true});
     await p.advance(3000);
@@ -163,12 +163,12 @@ test('ads are never controlled; the other player waits and both resume together'
   }
 });
 
-test('a late break after the shared restart, consecutive ads and a seek into ads recover', async () => {
+test('the party recovers from a break after the shared restart, consecutive ads and a seek into ads', async () => {
   const p = party({playing: true});
   await p.advance(3000);
   p.host.ad(15000);
   await p.advance(15000);
-  p.host.ad(15000); // flickers back to content, then a second ad
+  p.host.ad(15000); // content appears briefly, then a second ad starts
   await p.advance(20000);
   aligned(p, true);
   p.guest.breakAt = 100;
@@ -205,7 +205,7 @@ test('controls during an ad apply to both players after it', async () => {
   assert.ok(p.host.read().position >= 300);
 });
 
-test('an endless ad, unknown player state or disconnect during an ad stops without touching it', async () => {
+test('an endless ad, an unknown player state or a disconnect during an ad stops the engine without controlling the ad', async () => {
   for (const failure of ['endless', 'unknown', 'disconnect']) {
     const p = party({playing: true});
     await p.advance(3000);
@@ -232,7 +232,7 @@ test('reject oversized, malformed, wrong-version, wrong-session and wrong-direct
   ].map(overrides => JSON.stringify({...packet, ...overrides}))]) assert.throws(() => read(text));
 });
 
-test('slow correction escalates to one shared restart instead of chasing a moving target', async () => {
+test('a slow correction causes one shared restart instead of repeated seeks to a moving target', async () => {
   const p = party({playing: true});
   await p.advance(1200);
   p.guest.seekDelay = 900;

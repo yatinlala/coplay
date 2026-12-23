@@ -1,9 +1,10 @@
 import { executablePath } from './browser';
-// The real engine (host) on the real adapter; the guest is a minimal script.
+// Runs the real engine as host with the real adapter. A minimal script acts as the
+// guest.
 import { test, expect } from '@playwright/test';
 import { build } from 'vite';
 import { setupPlayer } from './peacock-sim.js';
-test('host presses play while a guest seek is in flight; a target past the end', async ({playwright}) => {
+test('the host presses play during a guest seek, and a target is past the end', async ({playwright}) => {
   const [{output}] = await build({logLevel: 'error', configFile: false, publicDir: false, build: {write: false, minify: false,
     lib: {entry: process.env.BUNDLE ?? 'tests/bundle.ts', formats: ['iife'], name: 'coplay'}}});
   const browser = await playwright.chromium.launch({executablePath});

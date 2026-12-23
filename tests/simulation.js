@@ -45,7 +45,8 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         cancelRate = after(Math.abs(seconds) / 0.08 * 1000, () => { update({}); rate = 1; });
       },
       cue(to, running) {
-        // An unwatched break between here and there plays first, then lands.
+        // An unwatched break before the target plays first. The seek completes
+        // afterwards.
         const from = player.read().position;
         if (player.breakAt && from < player.breakAt && to >= player.breakAt) {
           const at = player.breakAt;
@@ -59,7 +60,8 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         player.pause();
         player.seek(to);
       },
-      // Ads run on their own; content resumes playing where it stopped.
+      // Ads play without control. Afterwards, content resumes from the position at
+      // which it stopped.
       ad(ms, landing = player.read().position) {
         update({phase: 'ad'});
         position = landing;
@@ -73,14 +75,14 @@ export function party({ latency = 40, skew = 300000, playing = false, guestConte
         position = to;
         cancelSeek = after(Math.max(player.seekDelay, stalled - now()), () => update({ready: true}));
       },
-      // Native controls have already affected the element before the event arrives.
+      // A native control changes the element before its event arrives.
       user(action, to) {
         if (action === 'play') update({playing: true});
         if (action === 'pause') update({playing: false});
         if (action === 'seek') player.seek(to);
         listener?.({action, position: to});
       },
-      // Seeking doesn't help while the connection is slow.
+      // A seek has no effect while the connection is slow.
       buffer(ms) {
         stalled = now() + ms;
         update({ready: false});

@@ -1,4 +1,5 @@
-// Reload the unpacked extension, then both Peacock tabs. store.id = extension ID.
+// Reloads the unpacked extension, then both Peacock tabs. store.id is the extension
+// ID.
 const X = `chrome-extension://${store.id}/pair.html`;
 const root = await browser.newBrowserCDPSession();
 const open = async () => {

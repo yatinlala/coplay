@@ -3,14 +3,16 @@ import { decode, type Message } from './protocol.ts';
 import { Timing, maxRoundTrip } from './timing.ts';
 
 const tolerance = 0.15;
-// Stricter while paused: an error near the tolerance would be corrected mid-play.
+// The tolerance is stricter while paused, because a larger error would require a
+// correction after playback resumes.
 const aligned = 0.05;
-// Smallest drift worth correcting while playing, besides network jitter.
+// The smallest drift to correct during playback, in addition to network jitter.
 const noise = 0.06;
-const timeout = 60000; // A slow connection can stall a video for a good while.
+const timeout = 60000; // A slow connection can stall a video for a long time.
 const adTimeout = 600000;
-// Both players usually reach the same break a moment apart. Let the later one
-// play into it, so the ads run together instead of one after the other.
+// Both players usually reach the same break at slightly different times. The later
+// player continues into the break, so that both ads play at the same time instead of
+// consecutively.
 const adGrace = 2000;
 type Mode = 'calibrating' | 'waiting' | 'preparing' | 'scheduled' | 'playing' | 'paused' | 'stopped';
 
@@ -25,7 +27,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let target = initial.position;
   let desired = resume ?? initial.playing;
   let calibrated = false;
-  let chosen = false; // target was picked by a seek: an ad must not move it
+  let chosen = false; // A seek selected the target, so an ad must not change it.
   let localReady = false;
   let localAd = false;
   let peerAd = false;
@@ -36,7 +38,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let guestReady = false;
   let lead = 300;
   let deadline = clock.now() + timeout;
-  let smooth = clock.now(); // when playback last wasn't stalled
+  let smooth = clock.now(); // the last time at which playback was not stalled
   let nextUpdate = clock.now();
   let lastSnapshot = -Infinity;
   const outstanding = new Set<number>();
@@ -48,7 +50,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
   let cancelTick: (() => void) | undefined;
 
   function send(message: Message) {
-    // The other engine may start later and would miss this.
+    // The other engine may start later and would miss this message.
     if (!heard && message.kind !== 'ping' && message.kind !== 'stop') { early.push(message); return; }
     link.send(JSON.stringify({version: 1, session: link.session, content: initial.contentId, ack: seq, message}));
   }
@@ -66,7 +68,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     if (notify) send({kind: 'stop'});
   }
 
-  // An exception must not silently end the tick loop or leave a command undone.
+  // An exception must not silently stop the tick loop or leave a command incomplete.
   function guard(run: () => void) {
     try { run(); } catch (reason) { stop(`Player failed: ${(reason as Error).message}`); }
   }
@@ -124,7 +126,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
 
   function place() {
     if (placed || (graceEnd !== undefined && clock.now() < graceEnd)) return;
-    // After a grace period just wait: the end of the ad brings a new target.
+    // After the grace period, only wait. The end of the ad produces a new target.
     if (graceEnd !== undefined) {
       const state = player.read();
       if (state.phase !== 'content') return;
@@ -133,8 +135,9 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     } else placed = positionAt(target, desired);
   }
 
-  // Never control a player during its ad. Hold the other one, and restart from
-  // the latest position once each ad ends, so nobody goes back over a break.
+  // Never control a player during its ad. Pause the other player, and restart from
+  // the latest position after each ad ends, so that neither player returns to a
+  // position before the break.
   function adChanged(on: boolean, position: number) {
     if (on) {
       adDeadline = clock.now() + adTimeout;
@@ -157,7 +160,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     }));
   }
 
-  // Retried by tick() if the player was briefly unreadable at the start time.
+  // tick() retries this if the player state is briefly unknown at the start time.
   function begin() {
     if (player.read().phase !== 'content') return;
     started = true;
@@ -169,7 +172,7 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
 
   function command(intent: Intent) {
     rev++;
-    // Choose one reachable destination before either side starts preparing.
+    // Select one reachable destination before either side starts to prepare.
     const state = player.read();
     const position = intent.action === 'seek' ? Math.min(intent.position, state.seekLimit ?? Infinity)
       : localAd || peerAd ? target : state.position;
@@ -197,13 +200,13 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     const state = player.read();
     if (!state.ready || state.phase !== 'content') return;
     const age = clock.now() + timing.offset - snapshot.at;
-    // After an outage queued snapshots describe playback before the stall.
-    // Wait for a fresh observation instead of seeking to an extrapolated time.
+    // After an outage, queued snapshots describe playback before the stall. Wait for
+    // a recent snapshot instead of seeking to an extrapolated position.
     if (snapshot.playing && age > Math.max(500, timing.rtt)) return;
     const expected = snapshot.position + (snapshot.playing ? Math.max(0, age) / 1000 : 0);
     const delta = expected - state.position;
-    // A seek costs about as much time as it gains. Small errors are better
-    // closed by speed, once two snapshots agree that they are real.
+    // A seek takes about as much time as it recovers. Correct small errors by
+    // changing the speed, after two snapshots confirm the error.
     const allowed = mode === 'playing' ? noise + timing.jitter / 1000 : tolerance;
     if (Math.abs(delta) <= allowed) {
       drift = 0;
@@ -219,7 +222,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       if (state.playing) player.adjust(delta);
       return;
     }
-    // A slow local seek can itself introduce drift. Don't chase a moving target.
+    // A slow local seek can itself introduce drift. Request a shared restart instead
+    // of seeking repeatedly to a moving target.
     if (corrected) {
       hold();
       mode = 'waiting';
@@ -242,7 +246,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
       heard = true;
       early.splice(0).forEach(send);
     }
-    // A host response already in flight must not revive a start the guest cancelled.
+    // A host message sent before the host received the guest's latest intent must
+    // not restore a start that the guest cancelled.
     if (!host && packet.ack < seq && !['pong', 'stop', 'ad'].includes(m.kind)) return;
     switch (m.kind) {
       case 'stop': return stop('Peer stopped', false);
@@ -308,7 +313,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     else if (mode === 'playing' && !started) begin();
     let state = player.read();
     const content = state.phase === 'content';
-    // Our video is loading: have the other wait too, and continue from here.
+    // The local video is buffering. Make the other player wait, then continue from
+    // this position.
     if (mode !== 'playing' || !started || !content || state.ready) smooth = now;
     else if (now - smooth > 2000) {
       smooth = now;
@@ -333,8 +339,8 @@ export function synchronize(role: 'host' | 'guest', player: Player, link: Transp
     if (now >= nextUpdate) {
       nextUpdate = now + 2000;
       if (!host) {
-        // A reply can take longer than one sample interval. An initial ping
-        // can also be lost while the other player is still attaching.
+        // A reply can take longer than one sampling interval. The initial ping can
+        // also be lost while the other player is still attaching.
         for (const t of outstanding) if (now - t > maxRoundTrip) outstanding.delete(t);
         outstanding.add(now);
         send({kind: 'ping', t0: now});

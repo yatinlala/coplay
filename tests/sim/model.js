@@ -1,7 +1,7 @@
-// Independent of the sync protocol. Native controls fire 1 ms after a real
-// change. The host orders them on arrival, not by the viewer's click time.
-// Only a seek while paused gives us an exact final position without also
-// modeling buffering, drift correction and playback start deadlines.
+// This model is independent of the sync protocol. Native controls fire 1 ms after an
+// effective change. The host orders them by arrival time, not by the time of the
+// click. Only a seek while paused determines an exact final position without a model
+// of buffering, drift correction and playback start deadlines.
 export function model(events, latency) {
   const arrivals = [];
   let back = 0;

@@ -25,7 +25,7 @@ test('two packaged extensions stay in sync through native controls with differen
     await synced(both, 'In sync · paused');
     expect(await apart(host, guest, 20, never)).toBeLessThan(0.2);
 
-    // The guest plays with a native control.
+    // The guest starts playback with a native control.
     await guest.page.bringToFront();
     await host.page.bringToFront();
     await guest.page.evaluate(() => { void document.querySelector('video').play(); });
@@ -33,13 +33,14 @@ test('two packaged extensions stay in sync through native controls with differen
     await host.page.waitForTimeout(3000);
     expect(await apart(host, guest, 20, never)).toBeLessThan(0.3);
 
-    // Host pauses mid-second: a fractional position must be reached by both.
+    // The host pauses between whole seconds. Both players must reach the fractional
+    // position.
     await host.page.evaluate(() => document.querySelector('video').pause());
     await synced(both, 'In sync · paused');
     await host.page.waitForTimeout(500);
     expect(await apart(host, guest, 20, never)).toBeLessThan(0.2);
 
-    // Guest seeks backwards over the host's ad, then forwards again.
+    // The guest seeks backwards across the host's ad, then forwards again.
     for (const target of [8, 50]) {
       await guest.page.evaluate(value => {
         const s = document.querySelector('input');
@@ -64,7 +65,7 @@ test('two packaged extensions stay in sync through native controls with differen
   }
 });
 
-test('the same episode opened through different links still synchronizes', async () => {
+test('the same episode opened through different links synchronizes', async () => {
   const [a, b] = await Promise.all([profile(), profile()]);
   const id = '4ee84e1e-245a-3000-8000-00000000abcd';
   try {
@@ -77,7 +78,7 @@ test('the same episode opened through different links still synchronizes', async
   }
 });
 
-test('different videos refuse to synchronize', async () => {
+test('different videos do not synchronize', async () => {
   const [a, b] = await Promise.all([profile(), profile()]);
   try {
     const host = await watch(a, fixture(media, 20));
@@ -105,7 +106,7 @@ async function party2(adA, adB, run) {
   }
 }
 const native = (side, action) => side.page.evaluate(action => { void document.querySelector('video')[action](); }, action);
-// A trusted click: the adapter reads the chosen second from it.
+// Performs a trusted click, from which the adapter reads the selected second.
 async function pick(side, target) {
   const slider = side.page.locator('input');
   const {width, height} = await slider.boundingBox();
@@ -114,7 +115,7 @@ async function pick(side, target) {
 }
 
 for (const [name, adA, adB] of [['host', 5, 1000], ['guest', 1000, 5], ['both', 5, 5]]) {
-  test(`${name} ad break: the other waits, then both resume together`, async () => {
+  test(`${name} ad break: the other player waits, then both resume together`, async () => {
     test.setTimeout(90000);
     await party2(adA, adB, async (host, guest) => {
       await native(host, 'play');
@@ -137,7 +138,8 @@ for (const [name, adA, adB] of [['host', 5, 1000], ['guest', 1000, 5], ['both', 
       expect(content).toBeGreaterThan(5);
       expect(content).toBeLessThan(14);
       if (name !== 'host') return;
-      // Rewind and play over the watched break: skipped, and still together.
+      // Seek back and play across the watched break. The player skips it, and both
+      // sides remain in sync.
       await pick(guest, 2);
       await expect.poll(async () => (await at(host, adA)).content).toBeLessThan(5);
       await expect.poll(async () => (await at(host, adA)).content, {timeout: 20000}).toBeGreaterThan(9);
@@ -147,7 +149,7 @@ for (const [name, adA, adB] of [['host', 5, 1000], ['guest', 1000, 5], ['both', 
   });
 }
 
-test('seeking over unwatched breaks runs both ads and lands together', async () => {
+test('a seek across unwatched breaks plays both ads and reaches the same position on both sides', async () => {
   test.setTimeout(90000);
   await party2(20, 30, async (host, guest) => {
     await native(host, 'play');
@@ -163,7 +165,7 @@ test('seeking over unwatched breaks runs both ads and lands together', async () 
   });
 });
 
-test('pairing during an ad waits for it, then starts by itself', async () => {
+test('pairing during an ad waits for the ad to end, then starts automatically', async () => {
   test.setTimeout(60000);
   const [a, b] = await Promise.all([profile(), profile()]);
   try {

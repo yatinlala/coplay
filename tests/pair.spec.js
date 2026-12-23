@@ -27,7 +27,7 @@ async function pairing(context, join = false) {
   return pair;
 }
 
-test('direct pairing in two independent profiles survives closing the pairing UI', async ({}, info) => {
+test('a direct connection between two independent profiles persists after the pairing window closes', async ({}, info) => {
   const a = await profile();
   const b = await profile();
   try {
@@ -41,8 +41,8 @@ test('direct pairing in two independent profiles survives closing the pairing UI
     await expect(host.locator('#copy')).toHaveText('Copied');
     await reject(guest, offer.slice(0, -10), 'incomplete');
     await reject(guest, change(offer, {created: 0}), 'expired');
-    await reject(guest, change(offer, {version: '0.4.0'}), 'they have 0.4.0. Install the same version');
-    await reject(guest, change(offer, {version: undefined}), 'they have an older version');
+    await reject(guest, change(offer, {version: '0.4.0'}), 'the other person is using 0.4.0. Install the same version');
+    await reject(guest, change(offer, {version: undefined}), 'the other person is using an older version');
     await reject(guest, change(offer, {sdp: 'x'.repeat(50000)}), 'incomplete');
     await reject(guest, change(offer, {sdp: 'v=0\r\nm=application fake\r\na=candidate:1 typ relay'}), 'Invalid direct');
     await guest.fill('#input', offer);

@@ -1,4 +1,4 @@
-"""Run JavaScript from stdin in the daemon: echo 'return peacock().length' | python3 cdp.py"""
+"""Runs JavaScript from stdin in the daemon. Usage: echo 'return peacock().length' | python3 cdp.py"""
 import os, socket, sys
 s = socket.socket(socket.AF_UNIX)
 s.connect(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sock'))

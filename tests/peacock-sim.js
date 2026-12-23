@@ -4,8 +4,9 @@ export async function setupPlayer(page) {
   await page.addScriptTag({content: `(${installSim})((${scheduler})(1000))`});
 }
 
-// Runs inside the page. A scripted Peacock player in virtual time, following
-// the recorded facts only. `who` separates Peacock, the user and the adapter.
+// Runs inside the page. Simulates a Peacock player in virtual time and reproduces
+// only recorded behavior. `who` distinguishes actions by Peacock, the user and the
+// adapter.
 export function installSim(clock, skew = 0) {
   performance.now = () => clock.now() + skew;
   window.setTimeout = clock.timer;
@@ -46,7 +47,7 @@ export function installSim(clock, skew = 0) {
     const def = (k, get, set) => Object.defineProperty(v, k, {configurable: true, get, set});
     let rate = 1;
     def('playbackRate', () => rate, x => { if (x !== 1) guard('rate ' + x); rate = x; });
-    def('currentTime', () => t, x => { guard('raw ' + x.toFixed(3)); move(x); });
+    def('currentTime', () => t, x => { guard('raw ' + x.toFixed(3)); move(x, true); });
     def('paused', () => paused); def('seeking', () => seeking !== null); def('ended', () => ended);
     def('buffered', () => ({length: 1, start: () => o.hole ?? 0, end: () => t + 30}));
     def('readyState', () => seeking ? 1 : readyState); def('duration', () => duration);
@@ -65,18 +66,19 @@ export function installSim(clock, skew = 0) {
     }
     function go(c, button) {
       if (gone) return;
-      if (ad?.hidden) { s.value = c; return; } // Seen live: ignored until play.
+      if (ad?.hidden) { s.value = c; return; } // Observed live: the ad ignores seeks until the user presses play.
       wrong = 0;
-      if (ad) { ad = null; landing = undefined; } // Unrecorded: assume a seek before the countdown calls the ad off.
+      if (ad) { ad = null; landing = undefined; } // Not recorded: assume that a seek before the countdown cancels the ad.
       const from = content(t);
       const b = breaks.find(b => !b.watched && b.at <= c && b.at >= from - .01);
       if (b && !paused && o.late) { landing = c; ad = {b, n: 0, since: performance.now()}; s.value = c; const mine = ad; move(b.raw + .01);
         setTimeout(() => { if (ad === mine) enter(b); }, o.late); }
-      // Seen live: a seek while paused can stop at the ad without any sign of it.
+      // Observed live: a seek while paused can stop at an ad without any visible
+      // sign.
       else if (b && paused && o.quiet) { landing = c; ad = {b, n: 0, since: performance.now(), hidden: true}; s.value = c; move(b.raw + .01); }
       else if (b) { landing = c; enter(b); setTimeout(() => move(b.raw + .01), o.countdownLead); }
       else {
-        // Seen live: the buttons move the video before the scrubber follows.
+        // Observed live: the buttons move the video before the scrubber updates.
         const follow = () => { if (s?.isConnected) s.value = c; };
         if (o.uiLag && button) setTimeout(follow, o.uiLag); else follow();
         move(raw(c));
@@ -107,10 +109,10 @@ export function installSim(clock, skew = 0) {
       if (ad) {
         const n = ad.b.length / ad.b.ads;
         const k = Math.floor((t - ad.b.raw) / n);
-        // Seen live: the countdown vanished with 30 s or more of the ad left.
+        // Observed live: the countdown disappeared 30 s or more before the ad ended.
         if (o.hideAfter && t - ad.b.raw > o.hideAfter) document.querySelector('#cd').innerHTML = '';
         if (t >= ad.b.raw + ad.b.length - .001) leave();
-        else if (k > ad.n) { // Next ad of the same break: the countdown flickers.
+        else if (k > ad.n) { // The next ad of the same break starts, and the countdown disappears briefly.
           ad.n = k; document.querySelector('#cd').innerHTML = '';
           if (o.flickerSlider) slider(0);
           setTimeout(() => { if (o.flickerSlider) s.remove(); if (ad) document.querySelector('#cd').innerHTML = '<div data-testid="countdown">Ad</div>'; }, o.flicker || 100);
@@ -142,15 +144,16 @@ export function installSim(clock, skew = 0) {
       dispose() { clearInterval(playback); clearInterval(display); v.remove(); },
       hole: content => { o.hole = raw(content); },
       inAd, hidden: () => !!ad?.hidden, get paused() { return paused; }, seeking: () => seeking !== null, slider: () => s,
-      // The player hops over a stall by itself while the scrubber has rounded up.
+      // The player skips over a stall automatically while the scrubber value is
+      // rounded up.
       stutter: by => { s.value = Math.ceil(content(t)); move(t + by); },
       rerender: () => slider(s.value),
       swap: () => { const n = document.createElement('video'); n.id = v.id; v.replaceWith(n); return n; },
       user: {
         play: () => as('user', () => { void v.play(); }), pause: () => as('user', () => v.pause()),
-        pick: c => as('user', () => { // A real click on the slider: trusted events.
+        pick: c => as('user', () => { // A click on the slider produces trusted events.
           s.dispatchEvent(trusted('mousedown')); s.value = c; s.dispatchEvent(trusted('input')); s.dispatchEvent(trusted('mouseup')); }),
-        jump: d => as('user', () => { // Keyboard or +/-10 s button: no slider event, then an exact slider value.
+        jump: d => as('user', () => { // A keyboard shortcut or ±10 s button produces no slider event, then an exact slider value.
           document.body.dispatchEvent(trusted('keydown'));
           const exact = Math.min(o.max - 1, Math.max(0, Math.floor(content(t) + d)));
           if (o.lag) setTimeout(() => go(exact, true), o.lag); else go(exact, true); }),

@@ -10,7 +10,7 @@
     <label><input type="checkbox" id="local"> Local test only · skip STUN and TURN</label>
     <label><input type="checkbox" id="relay"> Allow TURN as a backup</label>
     <section id="settings" hidden>
-      <p>Both people must opt in. At least one needs a TURN server. The provider sees network addresses, even if a direct path wins. Playback messages stay encrypted.</p>
+      <p>Both people must opt in. At least one needs a TURN server. The provider can observe network addresses, even if a direct path is selected. Playback messages stay encrypted.</p>
       <label for="server">TURN server JSON · leave blank to use only your friend’s relay</label>
       <input id="server" type="password" autocomplete="off" maxlength="8192" placeholder='{"urls":"turn:…","username":"…","credential":"…"}'>
       <label><input type="checkbox" id="remember"> Remember on this device (not encrypted)</label>

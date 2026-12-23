@@ -1,7 +1,8 @@
-// Pair both windows (A left, B right), log their state to store.log, add helpers.
-// With two browsers, run two.js first. store.localOnly = false uses STUN.
-// Chrome hides local addresses on websites behind .local names, which a VM's NAT
-// does not carry. store.addressB replaces them in B's answer.
+// Pairs both windows (A on the left, B on the right), logs their state to store.log
+// and adds helpers. With two browsers, run two.js first. store.localOnly = false
+// uses STUN. Chrome replaces local addresses on websites with .local names, which
+// cannot be resolved across the virtual machine's NAT. store.addressB replaces
+// them in B's answer.
 store.run=false;store.token=null;
 const panels=store.panels??[store.panel,store.panel];
 const list=p=>p.evaluate(async()=>{const r=[];for(const t of await chrome.tabs.query({})){try{const s=await chrome.tabs.sendMessage(t.id,'status');if(s?.state){const w=await chrome.windows.get(t.windowId);r.push({id:t.id,left:w.left})}}catch{}}return r.sort((a,b)=>a.left-b.left)});

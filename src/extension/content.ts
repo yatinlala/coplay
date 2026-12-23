@@ -10,7 +10,7 @@ const party = createParty({video, contentId, ready: peacockReady, attach: peacoc
 export type Status = ReturnType<typeof recorder.status>;
 export type Action = 'status' | 'start' | 'stop' | 'export';
 
-// Show and record what is going on.
+// Display the party status over the video and record changes for the report.
 let last = '';
 let sampled = 0;
 let paired = false;
@@ -32,7 +32,8 @@ setInterval(() => {
     overlay(status.text, !status.away && !status.lost && !status.ad && ['playing', 'paused'].includes(status.sync));
   } else if (paired && status.phase === 'closed') {
     ended ||= now;
-    // While it's paused, people still wonder why, e.g. after opening the lid.
+    // Keep the message while the video is paused, because the user may return long
+    // after the party ended, for example after reopening a laptop.
     overlay(now - ended < 20000 || video()?.paused ? `${status.error || 'Disconnected'} · no longer in sync` : '', false);
   } else {
     paired = false;

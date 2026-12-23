@@ -50,7 +50,7 @@ export async function decode(text: string, type: Bundle['type'], allowRelay = fa
   const own = chrome.runtime.getManifest().version;
   if (data?.version !== own) {
     const theirs = typeof data?.version === 'string' && /^[\d.]{1,20}$/.test(data.version) ? data.version : 'an older version';
-    throw new Error(`You have Coplay ${own}, they have ${theirs}. Install the same version on both and reload Peacock.`);
+    throw new Error(`You are using Coplay ${own}, but the other person is using ${theirs}. Install the same version on both and reload Peacock.`);
   }
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
   if (!data || typeof data.session !== 'string' || !uuid.test(data.session) ||

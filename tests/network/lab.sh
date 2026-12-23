@@ -1,12 +1,12 @@
 #!/bin/bash
-# Runs a command inside a small internet that needs no root and no real network:
+# Runs a command inside a simulated internet. It requires neither root nor a real network:
 #
 #   home a ── router ra ──┐
 #                         inet (STUN and TURN)
 #   home b ── router rb ──┘
 #
-# Routers translate addresses like home routers and drop unsolicited packets.
-# tests/network/*.spec.js changes delay, loss, routers and cables meanwhile.
+# The routers translate addresses like home routers and drop unsolicited packets.
+# tests/network/*.spec.js changes the delay, packet loss, routers and links during a test.
 set -e
 if [ -z "$LAB" ]; then exec env LAB=1 unshare -Urnm --propagation private --kill-child --fork --pid --mount-proc "$0" "$@"; fi
 here=$(dirname "$(realpath "$0")")
@@ -42,7 +42,7 @@ done
 ip -n inet addr add 100.64.0.1/32 dev lo
 ip netns exec inet sysctl -qw net.ipv4.ip_forward=1
 ip netns exec inet node "$here/stun.js" &
-# No public route. Keep even the test server's database and logs in the lab.
+# There is no public route. The test server's database and logs also remain in the lab.
 command -v turnserver >/dev/null || { echo 'Install coturn for the network lab' >&2; exit 1; }
 ip netns exec inet turnserver -n --listening-ip=100.64.0.1 --relay-ip=100.64.0.1 \
   --realm=coplay.test --lt-cred-mech --user=lab:only-in-this-lab --no-cli --no-tls --no-dtls \

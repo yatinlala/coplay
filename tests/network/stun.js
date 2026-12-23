@@ -1,5 +1,5 @@
-// Answers STUN binding requests with the sender's address, and every DNS
-// question with this server's own.
+// Replies to STUN binding requests with the sender's address, and to every DNS query
+// with the address of this server.
 import dgram from 'node:dgram';
 
 const socket = dgram.createSocket('udp4', (request, {address, port}) => {

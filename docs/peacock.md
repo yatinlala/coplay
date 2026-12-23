@@ -45,20 +45,21 @@ check behavior after player changes.
 
 ## Ad breaks and player replacement
 
-Covered by `tests/peacock-sim.js` or `tests/party.spec.js`:
+`tests/peacock-sim.js` or `tests/party.spec.js` covers these observations:
 
-  - Seeking over an unwatched break while playing: raw time jumps to the ad,
-    the countdown follows up to ~0.9 s later, the scrubber is on the target.
-  - While paused the ad may wait without any countdown, ignoring all but play.
-  - The countdown can vanish with 30 s or more of the ad left.
-  - After an ad the scrubber reads 0, then can be ~17 s wrong until a seek.
-  - The ±10 s buttons can move the video before the scrubber follows.
-  - Watched breaks are skipped by a raw jump; landing on a break's edge
-    replays the ad silently. Only the last break of a long seek is played.
-  - After ~10 s without network Peacock shows `/watch/error`, and comes back
-    by itself with a new video element.
-  - Two windows of one browser and login get an error page every ~10 min,
-    paired or not; one window alone played 23 min without.
-  - Its "Something went wrong" page first pauses the video, without any click,
-    and Dismiss leads back to the video or to the episode list.
-  - One episode has two URLs: `/vod/_/<id>` and `/vod/GMO_…/<id>`.
+- When a seek crosses an unwatched break during playback, raw time jumps to the ad. The
+  countdown appears up to about 0.9 s later, while the scrubber displays the target.
+- While paused, an ad can wait without a countdown and ignore every control except play.
+- The countdown can disappear when 30 s or more of the ad remain.
+- After an ad the scrubber displays 0. It can then be wrong by about 17 s until a seek.
+- The ±10 s buttons can move the video before the scrubber updates.
+- Peacock skips a watched break with a jump in raw time. A seek that lands on the edge of
+  a break replays the ad without a countdown. A long seek across several breaks plays only
+  the last one.
+- After about 10 s without a network connection, Peacock displays `/watch/error`. It
+  recovers automatically with a new video element.
+- Two windows of one browser and login display an error page about every 10 minutes,
+  whether or not they are paired. A single window played for 23 minutes without an error.
+- The "Something went wrong" page first pauses the video without a click. **Dismiss**
+  returns either to the video or to the episode list.
+- One episode has two URLs: `/vod/_/<id>` and `/vod/GMO_…/<id>`.

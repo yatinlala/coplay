@@ -1,12 +1,13 @@
 import { expect } from '@playwright/test';
 import { openPopup } from './browser';
 
-// Stands in for Peacock, following live recordings: content seconds on the
-// scrubber, whole-second seeks committed on mouseup, a 10.06 s ad in raw time.
-// Crossing an unwatched ad plays it first (paused if paused) and then lands on
-// the target. Afterwards the scrubber returns at 0, then runs 17 s ahead until
-// the next seek. Playing up to a watched ad jumps just past it. Landing on its
-// edge replays it without a countdown, which is never acceptable.
+// Simulates Peacock according to live recordings: the scrubber uses content seconds,
+// seeks use whole seconds and are committed on mouseup, and an ad occupies 10.06 s
+// of raw time. A seek across an unwatched ad plays the ad first, or leaves it paused
+// if the video was paused, and then reaches the target. Afterwards the scrubber
+// restarts at 0 and is then 17 s ahead until the next seek. Playback that reaches a
+// watched ad skips to just after it. Landing on the edge of a watched ad replays it
+// without a countdown, which the extension must never cause.
 export function fixture(media, adBefore, watched = true, length_ = 80) {
   return `<style>input{width:600px}</style>
     <video id="core-video-shaka" muted src="data:video/webm;base64,${media}"></video>
@@ -20,7 +21,8 @@ export function fixture(media, adBefore, watched = true, length_ = 80) {
       let s = bar.firstElementChild, previous = 0, inside = 0;
       let ours = false, watched = ${watched}, drag = false, last = 0, inAd = false, landing, wrong = 0;
       window.controlled = [];
-      // Events, not wrapped methods: the extension calls from an isolated world.
+      // Observe events instead of wrapping methods, because the extension calls the
+      // methods from an isolated world.
       for (const name of ['play', 'pause']) v.addEventListener(name, () => { if (inAd) controlled.push(name); });
       v.addEventListener('seeking', () => { if (inAd && !ours) controlled.push('seek'); ours = false; });
       function go(c) {
@@ -28,7 +30,8 @@ export function fixture(media, adBefore, watched = true, length_ = 80) {
         if (!watched && c >= start && content(v.currentTime) < start) {
           landing = c;
           inAd = true;
-          // While playing, the countdown comes late and the scrubber stays.
+          // During playback, the countdown appears late and the scrubber keeps its
+          // value.
           if (v.paused) enter(); else setTimeout(enter, 800);
           watched = true;
           s.value = last = c;
@@ -104,7 +107,8 @@ export async function connect(host, guest) {
 
 export const synced = (sides, text) => Promise.all(sides.map(side =>
   expect(side.pair.locator('#sync')).toHaveText(text, {timeout: 20000})));
-// Content time, independently of the adapter. Both segments use known offsets.
+// Computes content time independently of the adapter. The offsets of both segments
+// are known.
 export const at = (side, adBefore) => side.page.evaluate(ad => {
   const t = document.querySelector('video').currentTime;
   return {wall: Date.now() / 1000, content: t >= ad + 10.06 ? t - 10.06 : t, paused: document.querySelector('video').paused};

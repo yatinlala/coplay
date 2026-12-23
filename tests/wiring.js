@@ -1,5 +1,5 @@
-// The real session, Peer and engine on both sides, over a fake
-// RTCPeerConnection with simulated time and latency. Only the adapter is fake.
+// Runs the real session, Peer and engine on both sides with a fake RTCPeerConnection
+// and simulated time and latency. Only the adapter is also fake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createParty } from '../src/extension/session.ts';
@@ -36,7 +36,7 @@ export async function wiring({ready = () => 200} = {}) {
       self.open++;
       await new Promise(done => timer(done, ready(name)));
       if (signal.aborted) { self.open--; signal.throwIfAborted(); }
-      if (self.autoplay) { freeze(); v.playing = true; self.autoplay = false; } // a new player
+      if (self.autoplay) { freeze(); v.playing = true; self.autoplay = false; } // A new player starts automatically.
       const go = to => { self.controlled++; if (to > self.limit) throw new Error('Invalid Peacock content position'); freeze(); v.position = to; v.seeking = true; timer(() => { freeze(); v.seeking = false; }, 100); };
       const pause = () => { self.controlled++; freeze(); v.playing = false; };
       const close = () => { listener = undefined; self.open--; };
@@ -81,7 +81,7 @@ test('pairs, synchronizes and controls', async () => {
   assert.match(await w.modes(), /^playing\/playing/);
 });
 
-test('resync on a slow link: messages of the previous run are ignored', async () => {
+test('a resync on a slow link ignores messages from the previous run', async () => {
   for (const who of ['host', 'guest']) for (const ms of [40, 300, 600]) {
     const w = await wiring();
     setLatency(() => ms);
@@ -98,7 +98,7 @@ test('resync on a slow link: messages of the previous run are ignored', async ()
   }
 });
 
-test('both press resync at once', async () => {
+test('simultaneous resync requests from both sides leave the party in sync', async () => {
   for (const gap of [0, 100, 500, 900]) {
     const w = await wiring();
     setLatency(() => 400);
@@ -111,7 +111,7 @@ test('both press resync at once', async () => {
   }
 });
 
-test('a guest control before the host is ready is not lost', async () => {
+test('a guest control used before the host is ready still applies', async () => {
   const w = await wiring({ready: name => name === 'host' ? 2000 : 100});
   await w.advance(1200);
   w.guest.user('play');
@@ -119,7 +119,7 @@ test('a guest control before the host is ready is not lost', async () => {
   assert.match(await w.modes(), /^playing\/playing/);
 });
 
-test('an unreachable position stops visibly instead of wedging', async () => {
+test('an unreachable position stops the engine with an error instead of blocking it', async () => {
   for (const playing of [true, false]) {
     const w = await wiring();
     await w.advance(4000);
@@ -143,7 +143,7 @@ test('the adapter is released when synchronization ends', async () => {
   }
 });
 
-test('Resync from either side carries on playing or stays paused', async () => {
+test('a resync from either side preserves the playing or paused state', async () => {
   for (const side of ['host', 'guest']) for (const playing of [true, false]) {
     const w = await wiring();
     await w.advance(4000);
@@ -154,7 +154,7 @@ test('Resync from either side carries on playing or stays paused', async () => {
   }
 });
 
-test('random resyncs always end synchronized or restartable', async () => {
+test('random resyncs always leave the party in sync or able to restart', async () => {
   for (let seed = 0; seed < Number(process.env.SEEDS ?? 60); seed++) {
     const r = generator(seed);
     const w = await wiring({ready: () => 100 + r(1500)});
@@ -175,7 +175,7 @@ test('random resyncs always end synchronized or restartable', async () => {
   }
 });
 
-test('starts again by itself when a video returns or both open the next episode', async () => {
+test('synchronization restarts automatically when a video returns or both open the next episode', async () => {
   for (const name of ['host', 'guest']) {
     const w = await wiring();
     await w.advance(3000);
@@ -192,7 +192,8 @@ test('starts again by itself when a video returns or both open the next episode'
     self.away = false;
     await w.advance(6000);
     assert.match(await w.modes(), /^playing\/playing/);
-    // Peacock's error screen keeps the address. Dismissing it opens a new player.
+    // Peacock's error screen keeps the page address. Dismissing the screen creates a
+    // new player.
     self.video.phase = 'unknown';
     self.element = undefined;
     self.away = true;
@@ -212,7 +213,7 @@ test('starts again by itself when a video returns or both open the next episode'
   }
 });
 
-test('a pause caused by the error page does not leave both paused afterwards', async () => {
+test('a pause caused by the error page does not leave both players paused', async () => {
   for (const name of ['host', 'guest']) for (const person of [false, true]) {
     const w = await wiring();
     await w.advance(3000);
@@ -234,7 +235,7 @@ test('a pause caused by the error page does not leave both paused afterwards', a
   }
 });
 
-test('a paused party stays paused when Peacock brings a new player that starts by itself', async () => {
+test('a paused party stays paused when Peacock creates a new player that starts automatically', async () => {
   for (const name of ['host', 'guest']) for (const next of [false, true]) {
     const w = await wiring();
     await w.advance(3000);
@@ -253,17 +254,17 @@ test('a paused party stays paused when Peacock brings a new player that starts b
     self.autoplay = true;
     if (next) { self.content = other.content = '/next'; other.autoplay = true; }
     await w.advance(12000);
-    // Another episode was opened to be watched, though.
+    // Opening another episode, in contrast, indicates an intent to play it.
     assert.match(await w.modes(), next ? /^playing\/playing/ : /^paused\/paused/, `${name} ${next}`);
   }
 });
 
-test('says which side went to sleep', async () => {
+test('the error message identifies the computer that entered sleep', async () => {
   for (const name of ['host', 'guest']) {
     const w = await wiring();
     await w.advance(5000);
     const pc = pcs.at(name === 'host' ? -2 : -1), other = pc.channel.other;
-    // Chrome itself closes connections when the computer sleeps.
+    // Chrome closes connections when the computer enters sleep.
     pc.signalingState = pc.channel.readyState = other.readyState = 'closed';
     pc.channel.onclose(); other.onclose();
     await w.advance(1000);
@@ -274,14 +275,14 @@ test('says which side went to sleep', async () => {
   }
 });
 
-test('a connection that comes back starts a stopped party again', async () => {
+test('a restored connection restarts a stopped party', async () => {
   for (const seconds of [10, 40, 90, 300]) for (const action of ['none', 'pause', 'seek']) {
     const w = await wiring();
     await w.advance(3000);
     w.guest.user('play');
     await w.advance(3000);
     const back = now() + seconds * 1000;
-    setLatency(() => Math.max(40, back - now())); // reliable: late, not lost
+    setLatency(() => Math.max(40, back - now())); // The channel is reliable, so messages are delayed but not lost.
     if (action !== 'none') w.guest.user(action, 300);
     await w.advance(seconds * 1000 - 100);
     assert.equal((await w.host.status()).away, true);
@@ -294,7 +295,7 @@ test('a connection that comes back starts a stopped party again', async () => {
   }
 });
 
-test('re-pair during calibration cannot strand the new session', async () => {
+test('pairing again during calibration does not block the new session', async () => {
   const w = await wiring({ready: name => name === 'host' ? 5000 : 200});
   await w.advance(1100);
   assert.equal((await w.host.status()).sync, 'starting');
@@ -317,7 +318,7 @@ test('each retry uses only the original ICE candidates', async () => {
   }
 });
 
-test('an early greeting cannot make us send a heartbeat before our own greeting', async () => {
+test('an early greeting does not cause a heartbeat before the local greeting is sent', async () => {
   const w = await wiring();
   const {sctp} = pcs[1];
   sctp.state = 'connecting';
@@ -328,7 +329,7 @@ test('an early greeting cannot make us send a heartbeat before our own greeting'
   assert.match(await w.modes(), synced);
 });
 
-test('the guest waits for proof its greeting arrived before sending a heartbeat', async () => {
+test('the guest sends no heartbeat until the host confirms its greeting', async () => {
   const w = await wiring();
   await w.advance(3000);
   assert.match(await w.modes(), synced);

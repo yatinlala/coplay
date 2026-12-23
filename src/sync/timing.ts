@@ -19,7 +19,8 @@ export class Timing {
     } else {
       this.jitter += (Math.abs(rtt - this.rtt) - this.jitter) / 4;
       this.rtt += (rtt - this.rtt) / 4;
-      // A much faster reply beats all earlier ones; averaging would keep their error.
+      // A much faster reply replaces all earlier estimates, because averaging would
+      // retain their error.
       if (rtt < best - 30) this.offset = offset;
       else if (rtt <= best + 30) this.offset += (offset - this.offset) / 4;
     }

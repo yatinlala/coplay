@@ -1,7 +1,7 @@
 import { contentSlider } from './dom.ts';
 
-// Content seconds, not HTMLMediaElement.currentTime. Peacock commits the
-// range input on mouseup. The caller must wait for the video to settle.
+// The position is in content seconds, unlike HTMLMediaElement.currentTime. Peacock
+// commits the range input on mouseup. The caller must wait for the video to settle.
 export function seekPeacock(seconds: number) {
   const slider = contentSlider();
   if (!slider) {

@@ -1,5 +1,5 @@
-// What happened, for finding out why something went wrong. Kept in memory only,
-// until someone saves it. Never put codes, addresses or video names in here.
+// An event log for diagnosing failures. It remains in memory until the user saves a
+// report. Never record pairing codes, addresses or video titles.
 const limit = 4000;
 const events: string[] = [];
 
@@ -8,14 +8,14 @@ export function note(what: string) {
   if (events.length > limit) events.splice(0, limit / 4);
 }
 
-// Browser error messages can quote what they were given.
+// Browser error messages can contain their input.
 const private_ = [
   /(?<![\w:])::[a-f\d:]+/gi, /(?:COPLAY|FINGER)1:[\w-]+/g, /https?:\/\/\S+/g, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\.local)?\b/gi,
   /\b\d{1,3}(?:\.\d{1,3}){3}\b/g, /\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|(?:[0-9a-f]{1,4}:)+:[0-9a-f:]+/gi,
 ];
 export const redact = (text: string) => private_.reduce((rest, found) => rest.replace(found, '[removed]'), text);
 
-// Only scalar status fields. Never export the full pairing response or SDP.
+// Export only scalar status fields, never the full pairing response or SDP.
 const fields = new Set(['phase', 'path', 'rtt', 'away', 'error', 'ad', 'sync', 'syncError', 'lost',
   'ready', 'position', 'text', 'mode', 'rev', 'desired', 'playing', 'localAd', 'peerAd', 'offset', 'jitter']);
 
@@ -29,6 +29,6 @@ export function report(state: object, player: string[]) {
       .filter(([key, value]) => fields.has(key) && ['string', 'number', 'boolean'].includes(typeof value))
       .map(([key, value]) => [key, typeof value === 'string' ? redact(value) : value])),
     events: lines(events),
-    player: lines(player), // the adapter's: seconds, positions, decision
+    player: lines(player), // adapter log: seconds, positions and decisions
   };
 }

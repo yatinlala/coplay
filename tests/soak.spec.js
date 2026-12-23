@@ -4,7 +4,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import { profile } from './browser.js';
 import { fixture, watch } from './party.js';
 
-// Keep the same two player tabs alive: navigating would hide leaked sessions.
+// Keep the same two player tabs open, because navigation would hide leaked sessions.
 test('repeated pair, resync and disconnect release player resources', async ({}, info) => {
   const cycles = Number(process.env.CYCLES ?? 5);
   if (!Number.isSafeInteger(cycles) || cycles < 3) throw Error('CYCLES must be an integer >= 3');
@@ -64,7 +64,8 @@ test('repeated pair, resync and disconnect release player resources', async ({},
         expect(current.documents).toBeLessThanOrEqual(baseline[i].documents);
         expect(current.jsEventListeners).toBeLessThanOrEqual(baseline[i].jsEventListeners);
         expect(current.nodes).toBeLessThanOrEqual(baseline[i].nodes + 8);
-        // Allow bounded diagnostic rings to fill and Chromium to warm up.
+        // Allow time for the bounded diagnostic logs to fill and for Chromium to
+        // warm up.
         expect(current.usedSize).toBeLessThan(baseline[i].usedSize + 4 * 1024 * 1024);
       }
     }

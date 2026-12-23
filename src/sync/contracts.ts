@@ -1,4 +1,4 @@
-// Clock values and delays are milliseconds. Content positions are seconds.
+// Clock values and delays are in milliseconds. Content positions are in seconds.
 export interface Clock {
   now(): number;
   after(ms: number, callback: () => void): () => void;
@@ -9,25 +9,28 @@ export interface Player {
   read(): {
     contentId: string;
     phase: 'content' | 'ad' | 'unknown';
-    position: number; // during an ad, where the content left off or will land
-    seekLimit?: number; // last addressable content second when duration is rounded
+    position: number; // during an ad, the position at which content will resume
+    seekLimit?: number; // last reachable content second if the duration is rounded
     playing: boolean;
-    ready: boolean; // false during seeking or buffering
+    ready: boolean; // false while seeking or buffering
   };
-  // Only genuine local controls, never effects of the methods below. Play and
-  // pause may arrive during an ad. None of the methods may be called in one.
+  // Reports only controls used by the local user, never effects of the methods
+  // below. Play and pause may be reported during an ad. None of the methods below
+  // may be called during an ad.
   onIntent(listener: (intent: Intent) => void): () => void;
   pause(): void;
   seek(position: number): void;
-  // Gain or lose this many seconds by briefly changing speed, for small errors.
-  // Replaces an unfinished adjustment; any pause, seek or ad cancels it.
+  // Corrects a small error by changing the speed until the position has shifted by
+  // this many seconds. Replaces an unfinished adjustment. A pause, seek or ad
+  // cancels it.
   adjust(seconds: number): void;
-  // Seek and end up paused. If `running`, an ad in the way plays by itself.
+  // Seeks and leaves the player paused. If `running` is true, an ad before the
+  // target plays without user input.
   cue(position: number, running: boolean): void;
   play(): Promise<void>;
 }
 
-// One already authenticated, reliable, ordered channel per session.
+// An authenticated, reliable and ordered channel for one session.
 export interface Transport {
   session: string;
   send(text: string): void;

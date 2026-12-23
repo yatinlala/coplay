@@ -73,8 +73,8 @@ async function send(request: PairAction) {
   }
 }
 
-// Extension-page storage is separate from Peacock. Never save automatically
-// or copy credentials into the invitation, report or visible input value.
+// Extension page storage is separate from Peacock's storage. Never save credentials
+// automatically or copy them into the invitation, the report or a visible input.
 function options() {
   relay.disabled = local.checked;
   el('settings').hidden = local.checked || !relay.checked;

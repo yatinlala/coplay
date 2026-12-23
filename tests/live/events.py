@@ -1,4 +1,4 @@
-# Print state changes between two times: echo 'return store.log' | python3 cdp.py > l.json; python3 events.py 01:00:00 01:05:00 [all]
+# Prints state changes between two times. Usage: echo 'return store.log' | python3 cdp.py > l.json; python3 events.py 01:00:00 01:05:00 [all]
 import json,time,sys
 L=[r for r in json.load(open('l.json')) if not isinstance(r,str)]
 p=None

@@ -1,5 +1,6 @@
-// Two browsers (A and B): open Coplay's page in each and find the players.
-// store.ids = [ID_A, ID_B]. Reload the Peacock tabs after installing Coplay.
+// Opens Coplay's page in each of two browsers (A and B) and
+// finds the players. store.ids = [ID_A, ID_B]. Reload the Peacock tabs after you
+// install Coplay.
 store.token = null;
 for (const panel of store.panels ?? []) await panel.close().catch(() => {});
 const panels = [];

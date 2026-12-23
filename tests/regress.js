@@ -1,4 +1,5 @@
-// Minimal deterministic reproductions. Each fails on the reviewed version.
+// Minimal deterministic reproductions of fixed defects. Each test failed before its
+// fix.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
@@ -13,7 +14,7 @@ async function playing() {
   return w;
 }
 
-test('a seek backwards during an ad is kept after it', async () => {
+test('a backward seek during an ad still applies after the ad', async () => {
   for (const ad of ['host', 'guest']) {
     const w = await playing();
     w.host.user('seek', 300);
@@ -27,7 +28,7 @@ test('a seek backwards during an ad is kept after it', async () => {
   }
 });
 
-test('an exception from the player stops both sides at once', async () => {
+test('an exception from the player stops both sides immediately', async () => {
   const w = await playing();
   w.guest.max = 100;
   w.host.user('seek', 101);
@@ -35,7 +36,7 @@ test('an exception from the player stops both sides at once', async () => {
   for (const p of w.both) { assert.equal(p.engine.status().mode, 'stopped'); assert.equal(p.playing, false); }
 });
 
-test('a pause or start during a brief unknown phase is applied after it', async () => {
+test('a pause or start during a brief unknown phase applies after the phase ends', async () => {
   let w = await playing();
   w.guest.unknown(500);
   await w.advance(100);
@@ -49,7 +50,7 @@ test('a pause or start during a brief unknown phase is applied after it', async 
   w.converged(true);
 });
 
-test('controls pressed before the other engine starts are delivered', async () => {
+test('controls used before the other engine starts are delivered', async () => {
   for (const [early, late] of [['host', 'guest'], ['guest', 'host']]) {
     const w = world();
     w[early].start();
@@ -61,14 +62,14 @@ test('controls pressed before the other engine starts are delivered', async () =
   }
 });
 
-test('one slow clock sample does not linger', () => {
+test('a single slow clock sample has no lasting effect on the offset', () => {
   const t = new Timing();
-  t.sample(0, 40, 40, 1540); // Reply delayed by 1.46 s.
+  t.sample(0, 40, 40, 1540); // The reply is delayed by 1.46 s.
   t.sample(2000, 2040, 2040, 2080);
   assert.ok(Math.abs(t.offset) < 1, `${t.offset} ms`);
 });
 
-test('waits for the other player as long as it takes, e.g. a long first ad', async () => {
+test('waits without a time limit for the other player to start, for example during a long initial ad', async () => {
   for (const [early, late] of [['host', 'guest'], ['guest', 'host']]) {
     const w = world({playing: true});
     w[early].start();

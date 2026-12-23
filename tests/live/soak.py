@@ -1,8 +1,8 @@
-"""Random controls, ads and outages on two live Peacock windows: soak.py SEED ACTIONS.
+"""Tests random controls, ads and outages on two live Peacock windows. Usage: soak.py SEED ACTIONS.
 
-Checks after each action that both agree on mode and position, and while paused
-that both really show the same picture. Writes soakSEED.log, traces and
-screenshots here. Scrubber clicks can miss by ~40 s near the ends."""
+After each action, checks that both sides have the same mode and position and, while paused,
+that both display the same picture. Writes soakSEED.log, traces and
+screenshots to this directory. Scrubber clicks near the ends can miss by about 40 s."""
 import os
 import json,random,subprocess,sys,time,socket
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -16,23 +16,23 @@ def js(code,timeout=60):
     try: return json.loads(d)
     except Exception: return d
 def state():
-    # Over Wi-Fi an answer can come seconds late; then the readings don't belong together.
+    # Over Wi-Fi a reply can be delayed by seconds, so that the two readings are not comparable.
     for _ in range(5):
         r=js('const t=Date.now(),[x,y]=await Promise.all([store.read(store.A),store.read(store.B)]),s=await store.stat();return JSON.stringify([[x,y,s],Date.now()-t])')
         if r[1]<700: break
     return r[0]
 def settle(want,limit=90):
-    """until both report the same steady mode; ads get extra time"""
+    """Waits until both sides report the same stable mode. Ads extend the time limit."""
     t=time.time(); ok=t; adtime=0; sawad=False; nudged=0
     while True:
         a,b,s=state(); ad=any(x['ad'] for x in s) or a['ad'] or b['ad']
-        # It should start again by itself soon after an outage.
+        # Synchronization must restart automatically soon after an outage.
         if any(x['sync']!='stopped' for x in s): ok=time.time()
         if any(x['phase']!='connected' for x in s) or time.time()-ok>15: return 'STOPPED '+json.dumps(s),sawad,time.time()-t
         if not ad and s[0]['sync']==s[1]['sync']==want: return None,sawad,time.time()-t-adtime
         if ad:
             sawad=True
-            # an ad left paused needs the viewer to press play
+            # A paused ad continues only after the viewer presses play.
             for i,x in enumerate(s):
                 if x['ad']=='held' and time.time()-nudged>6: nudged=time.time(); press('AB'[i],'play-button',quiet=True); want=globals()['want']='playing'; say('  pressed play on held ad','AB'[i])
             adtime+=.5
@@ -45,7 +45,7 @@ def press(w,id,quiet=False):
         if not quiet: say('  press failed',w,id,str(e)[:100]); 
         raise
 def picture():
-    if TWO: return 'dark' # vm.sh sees only the VM's screen
+    if TWO: return 'dark' # vm.sh can capture only the virtual machine's screen.
     subprocess.run(['./vm.sh','move','.5','.285']); time.sleep(.2)
     subprocess.run(['./vm.sh','shot','soak']); 
     v=[]
