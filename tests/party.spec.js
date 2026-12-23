@@ -114,6 +114,35 @@ async function pick(side, target) {
   await slider.click({position: {x: 8 + (width - 16) * target / 80, y: height / 2}});
 }
 
+test('a drag while paused moves the other player only after the release', async () => {
+  await party2(1000, 1000, async (host, guest) => {
+    const at = side => side.page.evaluate(() => {
+      const v = document.querySelector('video');
+      return {second: v.currentTime, paused: v.paused};
+    });
+    for (const [side, other, target] of [[host, guest, 50], [guest, host, 20]]) {
+      const start = (await at(other)).second;
+      await side.page.bringToFront();
+      const box = await side.page.locator('input').boundingBox();
+      const x = second => box.x + 8 + (box.width - 16) * second / 80, y = box.y + box.height / 2;
+      await side.page.mouse.move(x(start), y);
+      await side.page.mouse.down();
+      for (const second of [30, 60, 40, target]) {
+        await side.page.mouse.move(x(second), y, {steps: 5});
+        for (let i = 0; i < 8; i++) {
+          expect(await at(other)).toEqual({second: start, paused: true});
+          await side.page.waitForTimeout(100);
+        }
+      }
+      await side.page.mouse.up();
+      await expect.poll(async () => Math.abs((await at(side)).second - target)).toBeLessThan(1.6);
+      await expect.poll(async () => Math.abs((await at(side)).second - (await at(other)).second)).toBeLessThan(.1);
+      await synced([host, guest], 'In sync · paused');
+      expect((await at(side)).paused && (await at(other)).paused).toBe(true);
+    }
+  });
+});
+
 for (const [name, adA, adB] of [['host', 5, 1000], ['guest', 1000, 5], ['both', 5, 5]]) {
   test(`${name} ad break: the other player waits, then both resume together`, async () => {
     test.setTimeout(90000);

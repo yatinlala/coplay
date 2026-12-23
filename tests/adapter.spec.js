@@ -214,6 +214,24 @@ test('a paused seek across a break waits for the user, including with two breaks
   expect(r.intents.map(i => i.action)).toEqual(['seek', 'play']);
 });
 
+test('a drag while paused is reported once, after the release', async ({page}) => {
+  for (const hold of [100, 3000]) {
+    const r = await page.evaluate(async hold => {
+      const b = await begin({at: 95.3});
+      const s = b.sim.slider(), fire = type => s.dispatchEvent(Object.assign(new Event(type, {bubbles: true}), {fake: true}));
+      fire('mousedown');
+      for (const second of [120, 400, 200, 300]) { s.value = second; fire('input'); await b.run(hold); }
+      const during = b.intents.length, still = b.sim.content();
+      fire('mouseup'); await b.run(3000);
+      return b.end({during, still, paused: b.sim.paused});
+    }, hold);
+    clean(r, {at: 300, within: 1.1});
+    expect(r.during).toBe(0); expect(r.still).toBeCloseTo(95.3, 1); expect(r.paused).toBe(true);
+    expect(r.intents.map(i => i.action)).toEqual(['seek']);
+    expect(Math.abs(r.intents[0].position - 300)).toBeLessThan(1.1);
+  }
+});
+
 test('play and pause during an ad are reported, and a pause persists after the ad', async ({page}) => {
   const r = await page.evaluate(async () => {
     const b = await begin({at: 94, playing: true, breaks: [{at: 100, length: 30}]});
