@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Coplay",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "Two-person watch party for Peacock.",
+  "icons": { "128": "icon128.png" },
   "minimum_chrome_version": "116",
   "permissions": ["offscreen"],
   "sandbox": { "pages": ["connection.html"] },
